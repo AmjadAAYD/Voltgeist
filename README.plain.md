@@ -7,9 +7,9 @@
 **Open-source native controller studio for EasySMX, GameSir, and Xbox controllers on Windows and Linux.**
 
 <p>
-  <a href="https://github.com/AmjadAAYD/voltgeist/releases/latest"><img src="https://img.shields.io/github/v/release/AmjadAAYD/voltgeist?style=flat-square&color=1D4ED8&label=Release" alt="Latest release" /></a>
-  <a href="https://github.com/AmjadAAYD/voltgeist/releases"><img src="https://img.shields.io/github/downloads/AmjadAAYD/voltgeist/total?style=flat-square&color=16A34A&label=Downloads" alt="Total downloads" /></a>
-  <a href="https://github.com/AmjadAAYD/voltgeist/stargazers"><img src="https://img.shields.io/github/stars/AmjadAAYD/voltgeist?style=flat-square&color=D97706&label=Stars" alt="GitHub stars" /></a>
+  <a href="https://github.com/AmjadAAYD/Voltgeist/releases/latest"><img src="https://img.shields.io/github/v/release/AmjadAAYD/Voltgeist?style=flat-square&color=1D4ED8&label=Release" alt="Latest release" /></a>
+  <a href="https://github.com/AmjadAAYD/Voltgeist/releases"><img src="https://img.shields.io/github/downloads/AmjadAAYD/Voltgeist/total?style=flat-square&color=16A34A&label=Downloads" alt="Total downloads" /></a>
+  <a href="https://github.com/AmjadAAYD/Voltgeist/stargazers"><img src="https://img.shields.io/github/stars/AmjadAAYD/Voltgeist?style=flat-square&color=D97706&label=Stars" alt="GitHub stars" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux-111827?style=flat-square" alt="Windows and Linux" />
   <img src="https://img.shields.io/badge/Stack-Rust%20%2B%20Tauri%20v2-111827?style=flat-square" alt="Rust and Tauri v2" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-111827?style=flat-square" alt="GPL-3.0 License" /></a>
@@ -179,13 +179,13 @@ Use the D-pad to move between Studio tools, or [open the interactive tour](https
 
 ---
 
-Use the [Windows and Linux download chooser](https://voltgeist.app/#download) for current filenames and sizes. Packages through v0.028 use the X20CTL prefix. See the [upgrade guide](UPGRADING.md) before moving an existing installation.
+Use the [Windows and Linux releases](https://github.com/AmjadAAYD/Voltgeist/releases) for current filenames and sizes. Packages through v0.028 use the X20CTL prefix. See the [upgrade guide](UPGRADING.md) before moving an existing installation.
 
 ## Installation
 
 ### Windows (10 / 11 x64)
 
-1. Download the latest release from [**GitHub Releases**](https://github.com/AmjadAAYD/voltgeist/releases) (or build from source below):
+1. Download the latest release from [**GitHub Releases**](https://github.com/AmjadAAYD/Voltgeist/releases) (or build from source below):
    - **Recommended:** `Voltgeist-*-windows-x64-setup.exe` (lean LZMA installer with an optional prompt to install SHA-256-verified ViGEmBus for PC Mode).
    - **Portable:** `Voltgeist-*-windows-x64.exe` (single standalone executable; supports SHA-256-verified in-app auto-updates).
 2. Verify checksums against the published `SHA256SUMS.txt` if desired.
@@ -208,7 +208,7 @@ chmod +x packaging/linux/install-linux.sh
 
 ### Archived `.NET` Release Line (`V0.027`)
 
-Looking for the previous C# / `.NET 10` codebase? The full `V0.027` source tree is permanently archived on branch [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet).
+Looking for the previous C# / `.NET 10` codebase? The full `V0.027` source tree is permanently archived on branch [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/Voltgeist/tree/legacy/v0.027-dotnet).
 
 ---
 

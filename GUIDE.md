@@ -8,7 +8,7 @@ Select a Studio screenshot to open the full-size capture. You can also [tour the
 
 ## Try it on [voltgeist.app](https://voltgeist.app/)
 
-[![The live website showing a sunset moving from the display editor to the X20 Pro](docs/screenshots/web-display.webp)](https://voltgeist.app/#display)
+[![The live website showing a sunset moving from the display editor to the X20 Pro](assets/readme/display-demo.webp)](https://voltgeist.app/#display)
 
 Type a name, pick a scene and save the result as a GIF or PNG. The browser creates the file locally. To put it on the controller, open **Front Display Director** in the desktop app and import your file.
 
@@ -16,14 +16,14 @@ Type a name, pick a scene and save the result as a GIF or PNG. The browser creat
 
 ## Get playing
 
-[**Download for Windows or Linux from GitHub Releases ↗**](https://github.com/AmjadAAYD/voltgeist/releases)　·　[Release notes and checksums](https://github.com/AmjadAAYD/voltgeist/releases/latest)　·　[Coming from X20CTL?](UPGRADING.md)
+[**Download for Windows or Linux from GitHub Releases ↗**](https://github.com/AmjadAAYD/Voltgeist/releases)　·　[Release notes and checksums](https://github.com/AmjadAAYD/Voltgeist/releases/latest)　·　[Coming from X20CTL?](UPGRADING.md)
 
 | Platform | What to download |
 | --- | --- |
 | Windows 10 or 11, x64 | Pick **Setup** for a regular install, **portable EXE** to run directly, or **MSI** for Windows Installer. |
 | Linux, x86-64 | Pick **AppImage** for a standalone app, **DEB** for Debian or Ubuntu, or the **setup archive** for the launcher and install script. |
 
-Builds through v0.028 still have **X20CTL** in their filenames. Check the SHA-256 hash against the matching release. Keep the same package type when upgrading and back up your profiles first.
+Older builds can have **X20CTL** in their filenames. Check the SHA-256 hash against the matching release. Keep the same package type when upgrading and back up your profiles first.
 
 1. Open **Studio** and connect a controller. If you’re exploring without hardware, choose **Add Controller → Assign Offline**.
 2. Save a copy of your current setup. Change one setting, such as the inner deadzone, and test how small movements register.
@@ -54,11 +54,11 @@ Builds through v0.028 still have **X20CTL** in their filenames. Check the SHA-25
 
 <p align="center"><a href="https://workshop.voltgeist.app/"><img src="assets/readme/share.webp" width="100%" align="top" alt="Browse community setups, curves, lighting and screen artwork in the Voltgeist Workshop"></a></p>
 
-You can tune locally without an account. To share, claim a handle in the desktop app, publish a setup and equip a badge in your profile. [Meet the community](https://voltgeist.app/#community) · [See the gallery in Studio](docs/screenshots/studio-community.webp) · [Join discussions](https://github.com/AmjadAAYD/voltgeist/discussions)
+You can tune locally without an account. To share, claim a handle in the desktop app, publish a setup and equip a badge in your profile. [Meet the community](https://voltgeist.app/#community) · [See the gallery in Studio](docs/screenshots/studio-community.webp) · [Join discussions](https://github.com/AmjadAAYD/Voltgeist/discussions)
 
 ## Help and development
 
-[Search the FAQ](https://faq.voltgeist.app/) · [Report a bug](https://github.com/AmjadAAYD/voltgeist/issues/new/choose) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+[Search the FAQ](https://faq.voltgeist.app/) · [Report a bug](https://github.com/AmjadAAYD/Voltgeist/issues/new/choose) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 The desktop app uses **Rust, Tauri 2, React and TypeScript**. After installing the [build prerequisites](README.plain.md#building-from-source), run these commands from the repository root.
 
@@ -69,13 +69,13 @@ cargo test --workspace
 npm run tauri dev
 ```
 
-[Contributing](CONTRIBUTING.md) · [Build verification](https://github.com/AmjadAAYD/voltgeist/actions/workflows/tests.yml) · [GPL license](LICENSE) · [Archived .NET source](https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet)
+[Contributing](CONTRIBUTING.md) · [Build verification](https://github.com/AmjadAAYD/Voltgeist/actions/workflows/tests.yml) · [GPL license](LICENSE) · [Archived .NET source](https://github.com/AmjadAAYD/Voltgeist/tree/legacy/v0.027-dotnet)
 
 <p align="center"><a href="https://voltgeist.app/#about"><img src="assets/readme/close.webp" width="100%" align="top" alt="Built after hours by Amjad AAYD. Read the project story"></a></p>
 
 I’m [Amjad AAYD](https://github.com/AmjadAAYD), an independent data scientist. I started this as an EasySMX customer who wanted to change how my own controller felt. The first interface was rough. Seeing people in [r/EasySMX](https://www.reddit.com/r/EasySMX/) and [r/GameSir](https://www.reddit.com/r/GameSir/) compare notes gave me reasons to keep going.
 
-Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ), Kiin and Team EasySMX, the protocol researchers and everyone who tested a build on real hardware. [Project credits](https://voltgeist.app/#credits) · [All contributors](https://github.com/AmjadAAYD/voltgeist/graphs/contributors) · [Third-party acknowledgments](THIRD_PARTY.md)
+Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ), Kiin and Team EasySMX, the protocol researchers and everyone who tested a build on real hardware. [Project credits](https://voltgeist.app/#credits) · [All contributors](https://github.com/AmjadAAYD/Voltgeist/graphs/contributors) · [Third-party acknowledgments](THIRD_PARTY.md)
 
 If it helps you, **star Voltgeist** so another controller owner can find it. You can also [buy me a coffee](https://ko-fi.com/x20ctl), [follow updates on X](https://x.com/AmjadCTL) or [shop EasySMX](https://www.easysmx.com/?ref=X20CTL). I may earn a commission on qualifying EasySMX purchases.
 

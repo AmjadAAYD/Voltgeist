@@ -1133,7 +1133,7 @@ export function PS5SettingsView({
               <>
                 <SettingsSectionTitle
                   title={tr(language, "updatesTitle")}
-                  subtitle="Checks AmjadAAYD/voltgeist releases on GitHub with SHA-256 verification and safe in-app replacement."
+                  subtitle="Checks AmjadAAYD/Voltgeist releases on GitHub with SHA-256 verification and safe in-app replacement."
                 />
                 <div className="hz-hairline-list">
                   <HairlineActionRow

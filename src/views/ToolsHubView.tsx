@@ -108,7 +108,7 @@ const HUB_TILES: HubTile[] = [
   {
     id: "star",
     title: "Star on GitHub",
-    subtitle: "AmjadAAYD/voltgeist",
+    subtitle: "AmjadAAYD/Voltgeist",
     accentBg: "rgba(245, 158, 11, 0.22)",
     accentBorder: "rgba(251, 191, 36, 0.44)",
     accentColor: "#FCD34D",
@@ -257,7 +257,7 @@ export function ToolsHubView({
     void backend
       .openExternalUrl(`${GITHUB_ISSUES_URL}?title=${title}&body=${body}`)
       .catch(() => {});
-    setFbSent("Opened prefilled feedback form on GitHub (AmjadAAYD/voltgeist).");
+    setFbSent("Opened prefilled feedback form on GitHub (AmjadAAYD/Voltgeist).");
   };
 
   const copyDiagnosticsBundle = () => {
@@ -927,7 +927,7 @@ export function ToolsHubView({
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {[
-                        { label: "GitHub · AmjadAAYD/voltgeist", url: GITHUB_REPO_URL },
+                        { label: "GitHub · AmjadAAYD/Voltgeist", url: GITHUB_REPO_URL },
                         { label: "EasySMX D10 Protocol & Motion · Murphy605/PadLab", url: "https://github.com/Murphy605/PadLab" },
                         { label: "Inspiration · ReynArts/ApexSenseBridge", url: "https://github.com/ReynArts/ApexSenseBridge" },
                         { label: "X10 Protocol · edgardmessias/easygamepad", url: "https://github.com/edgardmessias/easygamepad" },

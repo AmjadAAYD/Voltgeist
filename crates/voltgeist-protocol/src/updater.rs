@@ -6,8 +6,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 pub const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30";
-pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/AmjadAAYD/voltgeist/releases";
+    "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30";
+pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/AmjadAAYD/Voltgeist/releases";
 pub const CURRENT_APP_VERSION: &str = "0.028";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -568,11 +568,11 @@ mod tests {
     #[test]
     fn parses_github_release_and_skips_prereleases_and_older_versions() {
         let sample = r####"[
-            {"tag_name":"v0.029-beta","name":"Beta","draft":false,"prerelease":true,"body":"beta","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.029-beta","published_at":"2026-12-03","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/beta.exe","size":100}]},
-            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"legacy bridge","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v016.exe","size":1024}]},
-            {"tag_name":"v4.0.1","name":"Voltgeist V0.009.1","draft":false,"prerelease":false,"body":"legacy","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.0.1","published_at":"2026-09-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v009.exe","size":1024}]},
-            {"tag_name":"v0.028","name":"Voltgeist V0.028","draft":false,"prerelease":false,"body":"### Highlights\n- New features","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.028","published_at":"2026-12-04","assets":[{"name":"Voltgeist-V0.028-windows-x64-setup.exe","browser_download_url":"https://example.com/setup.exe","size":3000},{"name":"Voltgeist-V0.028-windows-x64.exe","browser_download_url":"https://example.com/Voltgeist.exe","size":2048},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.com/SHA256SUMS.txt","size":128}]},
-            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.027","published_at":"2026-12-01","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
+            {"tag_name":"v0.029-beta","name":"Beta","draft":false,"prerelease":true,"body":"beta","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.029-beta","published_at":"2026-12-03","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/beta.exe","size":100}]},
+            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"legacy bridge","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v016.exe","size":1024}]},
+            {"tag_name":"v4.0.1","name":"Voltgeist V0.009.1","draft":false,"prerelease":false,"body":"legacy","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.0.1","published_at":"2026-09-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v009.exe","size":1024}]},
+            {"tag_name":"v0.028","name":"Voltgeist V0.028","draft":false,"prerelease":false,"body":"### Highlights\n- New features","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.028","published_at":"2026-12-04","assets":[{"name":"Voltgeist-V0.028-windows-x64-setup.exe","browser_download_url":"https://example.com/setup.exe","size":3000},{"name":"Voltgeist-V0.028-windows-x64.exe","browser_download_url":"https://example.com/Voltgeist.exe","size":2048},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.com/SHA256SUMS.txt","size":128}]},
+            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.027","published_at":"2026-12-01","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
         ]"####;
         let found = parse_releases_json(sample, "0.027").unwrap().unwrap();
         assert_eq!(found.version, "0.028");
@@ -582,8 +582,8 @@ mod tests {
 
         // Legacy v4.1.0-preview.7 must never register as newer than 0.027
         let legacy_only = r####"[
-            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"current","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.027","published_at":"2026-11-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/cur.exe","size":1024}]},
-            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
+            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"current","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.027","published_at":"2026-11-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/cur.exe","size":1024}]},
+            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
         ]"####;
         assert!(parse_releases_json(legacy_only, "0.027").unwrap().is_none());
         assert_eq!(compare_versions("0.027", "4.1.0-preview.7"), Ordering::Greater);

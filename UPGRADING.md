@@ -1,6 +1,6 @@
 # Upgrading to Voltgeist
 
-The current historical installers are named X20CTL. Future packages use Voltgeist. Get the [official build](https://voltgeist.app/#download) for your operating system. Check the file against SHA256SUMS.txt from the same release before opening it.
+The current historical installers are named X20CTL. Future packages use Voltgeist. Get the [official build](https://github.com/AmjadAAYD/Voltgeist/releases) for your operating system. Check the file against SHA256SUMS.txt from the same release before opening it.
 
 Close the previous app, including its tray process. Keep your existing data until you have checked your profiles and identity in Voltgeist. Use the same Windows or Linux account.
 

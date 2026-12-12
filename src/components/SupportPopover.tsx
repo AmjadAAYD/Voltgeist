@@ -4,8 +4,8 @@ import { playCue } from "../audio";
 
 export const SUPPORT_KOFI_URL = "https://ko-fi.com/x20ctl";
 export const SUPPORT_REFERRAL_URL = "https://www.easysmx.com/?ref=X20CTL";
-export const GITHUB_REPO_URL = "https://github.com/AmjadAAYD/voltgeist";
-export const GITHUB_ISSUES_URL = "https://github.com/AmjadAAYD/voltgeist/issues/new";
+export const GITHUB_REPO_URL = "https://github.com/AmjadAAYD/Voltgeist";
+export const GITHUB_ISSUES_URL = "https://github.com/AmjadAAYD/Voltgeist/issues/new";
 
 interface SupportPopoverProps {
   onClose: () => void;

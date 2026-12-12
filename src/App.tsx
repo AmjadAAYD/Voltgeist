@@ -420,16 +420,16 @@ export function App() {
             tag: "v0.028",
             version: "0.028",
             title: "Voltgeist v0.028 - Console Parity Release",
-            page_url: "https://github.com/AmjadAAYD/voltgeist/releases/latest",
+            page_url: "https://github.com/AmjadAAYD/Voltgeist/releases/latest",
             changelog:
               "### What's New in v0.028\n- In-app GitHub release download with SHA-256 verification and atomic swap.\n- Full X20 Pro M1-M6 macro paddle contour highlights and PC Mode loop engine.\n- Rebuilt Dual Optical LED Strip RGB visualizer and 3D Kinetic Acoustic Orb.\n- Strict Eco Mode lock curtains across Vibration, RGB, and Front Color Display.",
             exe_name: "Voltgeist-V0.029-windows-x64.exe",
-            exe_url: "https://github.com/AmjadAAYD/voltgeist/releases/latest",
+            exe_url: "https://github.com/AmjadAAYD/Voltgeist/releases/latest",
             exe_size: 28_450_000,
             sums_url: null,
             published_at: new Date().toISOString(),
           },
-          checked_url: "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30",
+          checked_url: "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30",
           status_message: "Update v0.028 available from GitHub.",
           can_self_install: true,
         });
@@ -587,7 +587,7 @@ export function App() {
     void bootPreloadDashboardMedia(list, 12);
   }, [appState?.games]);
 
-  // Silent startup GitHub release check against AmjadAAYD/voltgeist
+  // Silent startup GitHub release check against AmjadAAYD/Voltgeist
   useEffect(() => {
     if (!autoUpdate || offlineMode) return;
     if (

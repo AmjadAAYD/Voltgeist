@@ -17,7 +17,7 @@ The main site remembers the last opening controller image in local storage. The 
 
 Voltgeist makes outbound network requests only in these opt-in or toggleable cases:
 
-1. **GitHub update check (toggleable):** When **Check for Updates at Startup** is enabled in Settings, Voltgeist queries the public GitHub Releases API for `AmjadAAYD/voltgeist` and verifies downloaded updates against `SHA256SUMS.txt`. You can disable automatic checks anytime in **Settings -> Updates**.
+1. **GitHub update check (toggleable):** When **Check for Updates at Startup** is enabled in Settings, Voltgeist queries the public GitHub Releases API for `AmjadAAYD/Voltgeist` and verifies downloaded updates against `SHA256SUMS.txt`. You can disable automatic checks anytime in **Settings -> Updates**.
 2. **Community Workshop & Public Chat (opt-in):** Browsing community setups, claiming a handle, voting, or posting in public channels connects to the Voltgeist Community Worker (`api.voltgeist.app`). You can use Voltgeist completely offline without ever claiming a handle.
 3. **Optional PC Mode driver download (user-confirmed):** On Windows, if you explicitly opt in to install the ViGEmBus driver during setup or inside Studio, Voltgeist downloads the Microsoft WHQL-signed `ViGEmBus 1.22.0` release from GitHub and verifies its exact SHA-256 digest before running it.
 4. **Opt-in Feedback & Controller Scan reports:** Submitting a Feedback ticket or Controller Scan report previews the sanitized summary first and sends only after your confirmation.

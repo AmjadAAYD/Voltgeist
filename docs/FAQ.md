@@ -4,7 +4,7 @@
 
 ## Why did Windows SmartScreen warn me?
 
-Stop and check the publisher, source and release tag. Compare the SHA-256 hash with the matching checksum published for that package. A matching hash cannot guarantee safety. If you are unsure, leave the file unopened and ask in [Discussions](https://github.com/AmjadAAYD/voltgeist/discussions).
+Stop and check the publisher, source and release tag. Compare the SHA-256 hash with the matching checksum published for that package. A matching hash cannot guarantee safety. If you are unsure, leave the file unopened and ask in [Discussions](https://github.com/AmjadAAYD/Voltgeist/discussions).
 
 ## Which controllers are supported?
 
@@ -35,4 +35,4 @@ Native hardware configuration writes directly to onboard controller memory on su
 
 ## Where did the older `.NET` (`V0.027`) version go?
 
-The legacy C#/.NET codebase is preserved permanently on the [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet) branch and in the historical GitHub Releases (`v0.017` through `v0.027`).
+The legacy C#/.NET codebase is preserved permanently on the [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/Voltgeist/tree/legacy/v0.027-dotnet) branch and in the historical GitHub Releases (`v0.017` through `v0.027`).

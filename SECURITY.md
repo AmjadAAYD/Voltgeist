@@ -2,14 +2,14 @@
 
 ## Supported Version
 
-The active development line is **V0.028** (Rust + Tauri v2 on `main`). The archived `.NET` release line (`V0.027`) is preserved on branch [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet) for reference only and no longer receives feature backports.
+The active development line is **V0.028** (Rust + Tauri v2 on `main`). The archived `.NET` release line (`V0.027`) is preserved on branch [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/Voltgeist/tree/legacy/v0.027-dotnet) for reference only and no longer receives feature backports.
 
 ## Reporting a Vulnerability
 
 If you discover a security issue, unsafe privilege boundary, credential/data leak, updater verification bypass, or malformed-input crash:
 
 1. **Do not** open a public GitHub issue containing exploit payloads or private hardware captures.
-2. Report it privately through GitHub **Security Advisories** on [`AmjadAAYD/voltgeist`](https://github.com/AmjadAAYD/voltgeist/security/advisories).
+2. Report it privately through GitHub **Security Advisories** on [`AmjadAAYD/Voltgeist`](https://github.com/AmjadAAYD/Voltgeist/security/advisories).
 3. Include reproduction steps, affected OS (Windows or Linux), affected component (Tauri host, Rust crates, updater, installer, or Community client), and sanitized logs with usernames/serials removed.
 
 ## Release Verification & Safety Guarantees

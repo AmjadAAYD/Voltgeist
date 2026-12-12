@@ -7,7 +7,7 @@ import math
 
 root = Path(__file__).resolve().parents[1]
 out = root / "assets/readme"
-repo = "https://github.com/AmjadAAYD/voltgeist"
+repo = "https://github.com/AmjadAAYD/Voltgeist"
 releases = repo + "/releases"
 site = "https://voltgeist.app/"
 workshop = "https://workshop.voltgeist.app/"
@@ -65,14 +65,14 @@ nav("explore",[("Studio tour",site+"#studio"),("Controllers",site+"#controllers"
 intro=["Tune a stick for slower turns, move jump to a rear paddle or put a", "looping animation on your controller. Save a profile for each game."]
 a=text(52,69,"Free and open source for Windows and Linux.",45,paper,True,tracking=-1.8)+lines(54,133,intro,"#d5cdeb",33,45)
 band("start",225,a,"README.plain.md","Open the manual. "+" ".join(intro),stars=True)
-# The profile refresh job maintains one public metrics image for both READMEs.
-parts.append(f'<a href="{releases}"><img src="https://raw.githubusercontent.com/AmjadAAYD/AmjadAAYD/master/assets/folio/metrics.svg" width="100%" align="top" alt="Voltgeist file downloads, stars and forks. Browse GitHub Releases."></a>')
+# Cloudflare serves both READMEs from the verified repository feed.
+parts.append(f'<a href="{releases}"><img src="https://voltgeist.app/api/figures.svg" width="100%" align="top" alt="Voltgeist file downloads, stars, forks and current version. Browse GitHub Releases."></a>')
 link("studio.webp","docs/screenshots/studio-rgb.webp","Inside Studio. Open the full Cyclone 2 lighting editor screenshot.")
 for key, label, img in [("stick","Stick response","curves"),("assign","Paddle mapping","buttons"),("rumble","Audio haptics","rumble"),("screen","Screen animation","wave")]:
     link(key+".webp","docs/screenshots/studio-"+img+".webp","Full-size screenshot. "+label,600)
 link("response.svg",site+"#curves","Try a curve that turns half stick travel into a quarter of the output.")
 paragraph("browser","Try it on voltgeist.app ↗",["Open any Studio screenshot above for a closer look. Or try the","browser editor below and design a 160 × 80 animation of your own."],site,"#24154c","#09081c")
-link("docs/screenshots/web-display.webp",site+"#display","Open the X20 Pro screen editor on the website.")
+link("display-demo.webp",site+"#display","Watch typed text appear on the X20 Pro screen. Open the live editor to enter your name.")
 band("editor",162,lines(54,62,["Type a name, choose a scene and save a GIF or PNG locally. To use it", "on your X20 Pro, import the file in Studio’s Front Display Director."]),site+"#display","Create a GIF or PNG in the browser and import it in Front Display Director.","#150e34",ink,stars=True)
 nav("web",[("Website",site),("Screen editor",site+"#display"),("App tour",site+"#studio")])
 a=text(52,101,"Get playing.",82,ink,True,tracking=-4)+text(1142,92,"Download from Releases ↗",35,ink,True,"end")
@@ -82,7 +82,7 @@ for i,(os,forms,rows) in enumerate([
     ("Linux","x86-64",["Open an AppImage, install a DEB on Debian or","Ubuntu, or extract the setup archive for its launcher."])]):
     a=text(53,77,os,43,ink,True)+text(54,122,forms,28,"#514472",True)+lines(378,67,rows,ink,31)
     band("platform"+str(i),169,a,releases,os+". "+" ".join(rows),lav if i==0 else "#dbd1ff")
-paragraph("upgrade","Coming from X20CTL? ↗",["Through v0.028, downloads use the X20CTL name. Back up your", "profiles, keep the same package type and check the file against", "SHA256SUMS.txt from the matching release."],"UPGRADING.md","#dbd1ff",lav,ink,"#4924bd",False)
+paragraph("upgrade","Coming from X20CTL? ↗",["Older files can still use the X20CTL name. Back up your", "profiles, keep the same package type and check the file against", "SHA256SUMS.txt from the matching release."],"UPGRADING.md","#dbd1ff",lav,ink,"#4924bd",False)
 nav("install",[("Releases",releases),("Checksums",releases+"/latest"),("Upgrade guide","UPGRADING.md")],lav,ink)
 a=text(52,89,"Your first profile",63,paper,True,tracking=-3)
 steps=[["Connect your controller in Studio. To explore without hardware,", "choose Add Controller and then Assign Offline."],["Save your current setup. Change the inner deadzone, then test", "how far the stick moves before the input registers."],["Apply the change to a supported memory bank or save a PC", "profile. Link the profile to a game in your library."]]

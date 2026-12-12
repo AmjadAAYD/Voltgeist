@@ -3513,7 +3513,7 @@ export const backend = {
     return {
       current_version: currentVersion ?? "0.028",
       available: null,
-      checked_url: "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30",
+      checked_url: "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30",
       status_message: `You have the newest version (V${currentVersion ?? "0.028"}).`,
       can_self_install: false,
     };

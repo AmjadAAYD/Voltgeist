@@ -47,6 +47,9 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Set the app and installer version from the release tag
+        run: node tools/release-version.mjs
+
       - name: Build frontend bundle
         run: npm run build
 
@@ -125,6 +128,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci
+
+      - name: Set the app and installer version from the release tag
+        run: node tools/release-version.mjs
 
       - name: Build frontend bundle
         run: npm run build
