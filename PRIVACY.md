@@ -4,7 +4,7 @@ Voltgeist is **local first**: it requires no account, collects zero background t
 
 ## Website and Workshop
 
-The main site remembers the last opening controller image in local storage. The LCD editor creates PNG and GIF files in your browser. Cloudflare handles web traffic and request protection. Downloads go to GitHub, which provides aggregate release file counts. The website displays public Workshop handles, badge information and published work. Joining is optional. Avoid sharing personal information in public submissions. The owner area uses Cloudflare Access.
+The main site remembers the last opening controller image and theme in local storage. Changing themes sets a preference cookie shared with the FAQ. The LCD editor creates PNG and GIF files in your browser. Cloudflare handles web traffic and request protection. Downloads go to GitHub, which provides aggregate release file counts. The website displays public Workshop handles, badge information and published work. Joining is optional. Avoid sharing personal information in public submissions. The owner area uses Cloudflare Access.
 
 ## What stays on your computer
 
