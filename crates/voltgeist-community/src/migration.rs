@@ -26,6 +26,13 @@ fn copy_tree(src: &Path, dst: &Path) -> std::io::Result<usize> {
         let entry = entry?;
         let path = entry.path();
         let name = entry.file_name();
+        // The per-user installer may put program files next to the data.
+        if matches!(
+            name.to_string_lossy().to_ascii_lowercase().as_str(),
+            "x20ctl.exe" | "uninstall.exe" | "webview2loader.dll" | ".legacy-import-v1"
+        ) {
+            continue;
+        }
         let target = if name
             .to_string_lossy()
             .eq_ignore_ascii_case(LEGACY_STUDIO_DRAFT)

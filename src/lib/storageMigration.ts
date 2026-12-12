@@ -12,6 +12,10 @@ export function migrateLegacyStorageOnce(): void {
       const k = window.localStorage.key(i);
       if (k) keys.push(k);
     }
+    // Give profiles priority over expendable artwork caches near the WebView quota.
+    const priority = (key: string) => /studio|local-setups|identity|gamesir/.test(key) ? 0 : /art_pools|wallpaper|store_art/.test(key) ? 2 : 1;
+    keys.sort((a, b) => priority(a) - priority(b));
+    let complete = true;
     for (const key of keys) {
       let target: string | null = null;
       if (key.startsWith(LEGACY_PREFIX_UNDERSCORE)) {
@@ -21,10 +25,15 @@ export function migrateLegacyStorageOnce(): void {
       }
       if (target && window.localStorage.getItem(target) === null) {
         const val = window.localStorage.getItem(key);
-        if (val !== null) window.localStorage.setItem(target, val);
+        try {
+          if (val !== null) window.localStorage.setItem(target, val);
+        } catch {
+          // Keep copying smaller settings, and retry the missing key next launch.
+          complete = false;
+        }
       }
     }
-    window.localStorage.setItem("voltgeist_storage_migrated_v1", "1");
+    if (complete) window.localStorage.setItem("voltgeist_storage_migrated_v1", "1");
   } catch {
     // Non-fatal in restricted webview contexts
   }

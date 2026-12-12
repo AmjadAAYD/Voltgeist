@@ -15,4 +15,6 @@ The internal application identifier remains `com.x20ctl.app` to keep access to t
 
 Windows data comes from the X20Ctl directory under LocalAppData and the X20CTL-Vault directory under roaming AppData. Linux data comes from `~/.local/share/X20Ctl` and the x20ctl config and cache directories, including custom XDG paths. The migration preserves originals and skips existing files. It renames the studio draft when copying. Avoid sharing identity or vault files with anyone.
 
+If your drive is full or a destination is blocked, close Voltgeist, free up space or resolve the file conflict, then reopen it before editing profiles. The importer retries missing files and preserves settings already saved in Voltgeist. The WebView importer prioritizes profiles over cached artwork. Keep a backup of the original folders and the WebView data under `%LOCALAPPDATA%\com.x20ctl.app` while upgrading.
+
 Both X20C1 and VGC1 curve codes, earlier setup exports and version 1 backups remain readable. Hardware model names, identity derivation, the Discord artwork key, referral links and Ko-fi account remain compatible with earlier releases.

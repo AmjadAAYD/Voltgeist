@@ -2005,7 +2005,7 @@ const PREVIEW_CATALOG: ControllerCatalogEntry[] = [
     image_path: "/controllers/gamesir_g7_pro_8k/front-full.webp",
     rear_image_path: "/controllers/gamesir_g7_pro_8k/rear-full.webp",
     finishes: [
-      finish("native", "8K Esports Edition", "/controllers/gamesir_g7_pro_8k/front-full.webp", "/controllers/gamesir_g7_pro_8k/rear-full.webp", "#1E293B"),
+      finish("native", "Royal2 Edition", "/controllers/gamesir_g7_pro_8k/front-full.webp", "/controllers/gamesir_g7_pro_8k/rear-full.webp", "#1E293B"),
     ],
     max_polling_hz: 8000,
     has_screen: false,
@@ -2029,7 +2029,7 @@ const PREVIEW_CATALOG: ControllerCatalogEntry[] = [
     image_path: "/controllers/gamesir_g7_pro/front-full.webp",
     rear_image_path: "/controllers/gamesir_g7_pro/rear-full.webp",
     finishes: [
-      finish("native", "Porcelain White", "/controllers/gamesir_g7_pro/front-full.webp", "/controllers/gamesir_g7_pro/rear-full.webp", "#E2E8F0"),
+      finish("native", "Mech white", "/controllers/gamesir_g7_pro/front-full.webp", "/controllers/gamesir_g7_pro/rear-full.webp", "#E2E8F0"),
     ],
     max_polling_hz: 1000,
     has_screen: false,

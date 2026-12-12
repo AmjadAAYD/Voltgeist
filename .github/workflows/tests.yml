@@ -58,6 +58,9 @@ jobs:
       - name: Typecheck and bundle frontend
         run: npm run build
 
+      - name: Verify WebView settings migration
+        run: node --test tools/storage-migration.test.mjs
+
       - name: Run Rust workspace tests
         run: cargo test --workspace
 
