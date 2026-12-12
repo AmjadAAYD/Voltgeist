@@ -41,6 +41,7 @@ sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev 
 
 ## Contributing Hardware Support & Protocol Research
 
+- **Want to add a new controller?** Follow the full step-by-step hardware, protocol, and Studio UI guide in [`docs/ADDING_A_CONTROLLER.md`](docs/ADDING_A_CONTROLLER.md) (covers Tier 1 PC Mode vs Tier 2 Native HID banks, button remaps, turbo, macros, curves, deadzones, battery, 3D HUD calibration, and safe USB/HID diffing).
 - Never upload proprietary manufacturer DLLs, APKs, raw unredacted captures, serial numbers, or Bluetooth MAC addresses to issues or pull requests.
 - Use **Settings -> Feedback & Support -> Controller Scan** inside Voltgeist to capture sanitized hardware diagnostics when requesting new controller support.
 - Never guess or add unverified hardware write packets. Every native write path must include unit tests covering frame encoding/decoding and clear documentation of whether it was verified on physical hardware or fixtures.

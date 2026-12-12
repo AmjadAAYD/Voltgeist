@@ -270,6 +270,7 @@ npm run tauri build
 > **"Is Voltgeist a virus?"** No. Windows SmartScreen flags almost every independent open-source Windows binary without a paid EV signing certificate. Every line of Voltgeist is open source under GPL-3.0, every release ships with `SHA256SUMS.txt` built from source in GitHub Actions, and the app runs as a standard user with zero telemetry.
 
 - Read the full [**FAQ**](docs/FAQ.md)
+- Want to add a new controller? Follow [**Adding a New Controller**](docs/ADDING_A_CONTROLLER.md) and [**Contributing**](CONTRIBUTING.md)
 - Review our [**Privacy Notice**](PRIVACY.md) and [**Security Policy**](SECURITY.md)
 - Having trouble connecting a pad? Check [**If Your Controller Isn't Working**](IF-YOUR-CONTROLLER-ISNT-WORKING.md)
 
