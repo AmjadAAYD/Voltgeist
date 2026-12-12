@@ -32,7 +32,7 @@ jobs:
           const started = Date.now()
           const base = 'https://api.github.com/repositories/1329215309/releases'
           async function read(path) {
-            const response = await fetch(base + path, {
+            const response = await fetch(path ? base + path : 'https://api.github.com/repositories/1329215309', {
               headers: {Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json'},
               redirect: 'error'
             })
@@ -55,7 +55,9 @@ jobs:
             if (batch.length < 100) break
             if (page === 30) throw Error('Incomplete pagination')
           }
-          const body = JSON.stringify({started,latest,rows})
+          const {id,stargazers_count,forks_count} = await read('')
+          const project = {id,stargazers_count,forks_count}
+          const body = JSON.stringify({started,latest,rows,project})
           const endpoint = 'https://voltgeist.app/api/release-sync'
           const url = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL)
           url.searchParams.set('audience', endpoint + '/' + createHash('sha256').update(body).digest('hex'))
