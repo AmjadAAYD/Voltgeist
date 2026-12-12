@@ -65,6 +65,8 @@ nav("explore",[("Studio tour",site+"#studio"),("Controllers",site+"#controllers"
 intro=["Tune a stick for slower turns, move jump to a rear paddle or put a", "looping animation on your controller. Save a profile for each game."]
 a=text(52,69,"Free and open source for Windows and Linux.",45,paper,True,tracking=-1.8)+lines(54,133,intro,"#d5cdeb",33,45)
 band("start",225,a,"README.plain.md","Open the manual. "+" ".join(intro),stars=True)
+# The profile refresh job maintains one public metrics image for both READMEs.
+parts.append(f'<a href="{releases}"><img src="https://raw.githubusercontent.com/AmjadAAYD/AmjadAAYD/master/assets/folio/metrics.svg" width="100%" align="top" alt="Voltgeist file downloads, stars and forks. Browse GitHub Releases."></a>')
 link("studio.webp","docs/screenshots/studio-rgb.webp","Inside Studio. Open the full Cyclone 2 lighting editor screenshot.")
 for key, label, img in [("stick","Stick response","curves"),("assign","Paddle mapping","buttons"),("rumble","Audio haptics","rumble"),("screen","Screen animation","wave")]:
     link(key+".webp","docs/screenshots/studio-"+img+".webp","Full-size screenshot. "+label,600)
