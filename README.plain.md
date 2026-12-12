@@ -47,7 +47,7 @@
 
 ## Studio Tour
 
-Built around a crisp, controller-first console interface designed for full D-pad/gamepad navigation, instant response on integrated GPUs, and zero bloat.
+Use the D-pad to move between Studio tools, or [open the interactive tour](https://voltgeist.app/#studio) before you install.
 
 <table>
   <tr>
@@ -179,7 +179,7 @@ Built around a crisp, controller-first console interface designed for full D-pad
 
 ---
 
-See the [upgrade guide](UPGRADING.md) for earlier X20CTL releases.
+Use the [Windows and Linux download chooser](https://voltgeist.app/#download) for current filenames and sizes. Packages through v0.028 use the X20CTL prefix. See the [upgrade guide](UPGRADING.md) before moving an existing installation.
 
 ## Installation
 
@@ -192,6 +192,8 @@ See the [upgrade guide](UPGRADING.md) for earlier X20CTL releases.
 3. Launch **Voltgeist** (runs as a standard user and appears cleanly under Windows 11 Task Manager **Apps**).
 
 ### Linux (Ubuntu, Debian, Arch, Fedora, SteamOS)
+
+For the setup archive, extract it first and run the included install-linux.sh with the bundled binary. For an AppImage, make the file executable and open it. On Debian or Ubuntu, open the .deb in your package manager. The command below is for a local source build.
 
 Voltgeist ships with native Linux hardware transport (`/dev/hidraw*`, sysfs PnP, `evdev`, `/dev/uinput`, PulseAudio/PipeWire, MPRIS, Steam/Lutris/Heroic discovery).
 

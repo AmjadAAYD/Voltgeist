@@ -1,5 +1,5 @@
 """Generate the full-page PlayStation 5 Console-OS animated SVG README slices
-in assets/readme/bg/ and update README.md with seamless zero-seam stitching.
+in assets/readme/bg/ and export a separate legacy preview to README.legacy.md.
 
 Usage:
     python tools/build_readme_art.py --tag v0.028
@@ -1593,12 +1593,12 @@ def generate_all(tag: str) -> None:
         '<a href="https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet">Legacy V0.027 (.NET)</a> · '
         'Plain text in <a href="README.plain.md">README.plain.md</a>.</sub></p>\n'
     )
-    (ROOT / "README.md").write_text(
+    (ROOT / "README.legacy.md").write_text(
         "[![Voltgeist controller studio for Windows and Linux](assets/readme/signal.png)](https://voltgeist.app)\n\n# Voltgeist\n\nTune sticks and triggers, remap buttons and save game profiles for EasySMX, GameSir and Xbox controllers. Free and open source for Windows and Linux.\n\n[Download Voltgeist](https://voltgeist.app/#download) · [Controller lineup](https://voltgeist.app/#controllers) · [FAQ](https://faq.voltgeist.app/) · [Community Workshop](https://workshop.voltgeist.app/) · [Upgrade guide](UPGRADING.md)\n\n[![Release asset downloads](https://img.shields.io/github/downloads/AmjadAAYD/voltgeist/total?style=flat-square&label=release%20downloads&color=6633ed)](https://github.com/AmjadAAYD/voltgeist/releases)\n\n## Get started\n\n1. Choose Windows or Linux in the [download chooser](https://voltgeist.app/#download). The release page lists checksums and package sizes. Historical builds still carry the X20CTL name.\n2. Open Studio and connect your controller. To explore first, choose **Add Controller** and **Assign Offline**. See [installation and usage](README.plain.md).\n3. Try the [stick response preview](https://voltgeist.app/#curves) or design a [160 × 80 screen animation](https://voltgeist.app/#display) for the EasySMX X20 Pro.\n4. Browse [community setups](https://workshop.voltgeist.app/) or claim a handle in the desktop app to share your own.\n\n## Behind the project\n\nI’m Amjad AAYD, an independent data scientist and controller owner. Voltgeist started as a spare-time project, inspired by the people sharing their findings in r/EasySMX and r/GameSir. [Read the story and credits](https://voltgeist.app/#about).\n\nIf Voltgeist helps you, a star makes it easier for other players to find. You can also [support development on Ko-fi](https://ko-fi.com/x20ctl) or [shop EasySMX](https://www.easysmx.com/?ref=X20CTL). I may earn a commission on qualifying purchases through the EasySMX link.\n\n" + highlights_block.replace("Voltgeist V", "V", 1) + footer_note,
         encoding="utf-8",
         newline="\n",
     )
-    print(f"Generated {len(slices)} PlayStation 5 SVG slices (max slice: {max_kb:.1f} KB, total height: {total_h}px) and updated README.md for {tag}.")
+    print(f"Generated {len(slices)} PlayStation 5 SVG slices (max slice: {max_kb:.1f} KB, total height: {total_h}px) and exported README.legacy.md for {tag}.")
 
 
 def main() -> None:

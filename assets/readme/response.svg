@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="315" viewBox="0 0 1440 315" role="img" aria-label="Move a stick halfway. A curve can turn half travel into quarter output. Try the curve editor.">
+<style>
+text{font-family:Arial,Helvetica,sans-serif;fill:#fffdf4;font-weight:bold}
+@media(prefers-reduced-motion:no-preference){.wave{animation:flow 4s linear infinite}.ping{animation:ping 2s ease-out infinite;transform-origin:1055px 192px}}
+@keyframes flow{to{stroke-dashoffset:-140}}@keyframes ping{0%{opacity:1}80%,100%{opacity:0;transform:scale(3)}}
+</style>
+<defs><linearGradient id="p"><stop stop-color="#190f41"/><stop offset="1" stop-color="#402294"/></linearGradient><pattern id="grid" width="53" height="40" patternUnits="userSpaceOnUse"><path d="M53 0H0V40" fill="none" stroke="#c4afff" opacity=".24"/></pattern></defs>
+<path d="M0 0H1440V315H0Z" fill="url(#p)"/>
+<text x="63" y="74" font-size="26" letter-spacing="3" style="fill:#eeff49">PRECISION RESPONSE</text>
+<text x="60" y="157" font-size="61" letter-spacing="-2">Half the travel.</text><text x="60" y="225" font-size="61" letter-spacing="-2">A quarter of the output.</text>
+<text x="64" y="279" font-size="31">Try the curve editor ↗</text>
+<g fill="none"><rect x="790" y="42" width="530" height="200" fill="url(#grid)"/><path d="M790 242L1320 42" stroke="#c8b9fa" stroke-width="3" stroke-dasharray="9 9"/>
+<path d="M1055 242V192H790" stroke="#c9b5ff" stroke-width="3"/>
+<path d="M790 242Q1055 242 1320 42" stroke="#a582ff" stroke-width="9"/>
+<path class="wave" d="M790 242Q1055 242 1320 42" stroke="#eeff49" stroke-width="8" stroke-dasharray="104 36"/>
+<circle cx="1055" cy="192" r="14" fill="#eeff49"/><circle class="ping" cx="1055" cy="192" r="15" stroke="#eeff49" stroke-width="2"/></g>
+<text x="1055" y="280" text-anchor="middle" font-size="27">50%</text><text x="770" y="201" text-anchor="end" font-size="27">25%</text>
+</svg>
