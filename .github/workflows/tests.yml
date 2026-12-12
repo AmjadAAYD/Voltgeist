@@ -72,3 +72,15 @@ jobs:
           test -x "$HOME/.local/bin/voltgeist"
           test -s "$HOME/.local/share/applications/voltgeist.desktop"
           test -s "$HOME/.local/share/icons/hicolor/128x128/apps/voltgeist.png"
+
+      - name: Verify Debian package in an isolated directory
+        if: runner.os == 'Linux'
+        run: |
+          npx tauri bundle --debug --bundles deb
+          package=(target/debug/bundle/deb/*.deb)
+          test "$(dpkg-deb -f "$package" Package)" = voltgeist
+          root="$(mktemp -d)"
+          dpkg-deb -x "$package" "$root"
+          test -x "$root/usr/bin/voltgeist"
+          grep -i '^Exec=.*voltgeist' "$root"/usr/share/applications/*.desktop
+          dpkg-deb -c "$package"
