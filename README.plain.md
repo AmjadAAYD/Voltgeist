@@ -281,7 +281,7 @@ npm run tauri build
 Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ) and the players who tested and documented controller behavior. Browse [community work](https://workshop.voltgeist.app/). Purchases through the EasySMX referral link may earn the maintainer a commission.
 
 - **Amjad AAYD**: Creator and maintainer of Voltgeist.
-- **Kiin &amp; Team EasySMX**: Special thanks for providing an EasySMX X20 Pro controller for direct hardware testing ([Shop EasySMX with `?ref=X20CTL`](https://www.easysmx.com/?ref=X20CTL)).
+- **Kiin &amp; Team EasySMX**: Thank you for supplying an EasySMX X20 Pro and an EasySMX X01 for hands-on testing ([Shop EasySMX with `?ref=X20CTL`](https://www.easysmx.com/?ref=X20CTL)).
 - **[Edgard (edgardmessias) / EasyGamepad](https://github.com/edgardmessias/easygamepad)** (GPL-3.0-or-later): EasySMX X10 KRLY / QMacro BLE GATT protocol (`0xFF00` service, live battery, firmware, paged settings, remaps, macros, motor test, factory reset).
 - **[Murphy605 / PadLab](https://github.com/Murphy605/PadLab)** &amp; **diniskss** (GPL-3.0): EasySMX D10 Direct USB and 2.4 GHz receiver WinUSB IMU/rumble protocol and Code 28 recovery research.
 - **[Gopher360](https://github.com/Tylemagne/Gopher360)** (Tylemagne, GPL-3.0): Desktop mouse-control ergonomics inspiration.

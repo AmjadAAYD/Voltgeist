@@ -75,7 +75,11 @@ npm run tauri dev
 
 I’m [Amjad AAYD](https://github.com/AmjadAAYD), an independent data scientist. I started this as an EasySMX customer who wanted to change how my own controller felt. The first interface was rough. Seeing people in [r/EasySMX](https://www.reddit.com/r/EasySMX/) and [r/GameSir](https://www.reddit.com/r/GameSir/) compare notes gave me reasons to keep going.
 
-Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ), Kiin and Team EasySMX, the protocol researchers and everyone who tested a build on real hardware. [Project credits](https://voltgeist.app/#credits) · [All contributors](https://github.com/AmjadAAYD/Voltgeist/graphs/contributors) · [Third-party acknowledgments](THIRD_PARTY.md)
+### Hardware testing
+
+Thank you, **Kiin and Team EasySMX**, for sending me an **X20 Pro** and an **X01** so I could test Voltgeist on both controllers.
+
+Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ), the protocol researchers and everyone who tested a build on real hardware. [Project credits](https://voltgeist.app/#credits) · [All contributors](https://github.com/AmjadAAYD/Voltgeist/graphs/contributors) · [Third-party acknowledgments](THIRD_PARTY.md)
 
 If it helps you, **star Voltgeist** so another controller owner can find it. You can also [buy me a coffee](https://ko-fi.com/x20ctl), [follow updates on X](https://x.com/AmjadCTL) or [shop EasySMX](https://www.easysmx.com/?ref=X20CTL). I may earn a commission on qualifying EasySMX purchases.
 
