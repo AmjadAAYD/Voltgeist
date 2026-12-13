@@ -279,7 +279,7 @@ npm run tauri build
 
 ## Credits &amp; Acknowledgments
 
-Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ) and the players who tested and documented controller behavior. Browse [community work](https://workshop.voltgeist.app/). Purchases through the EasySMX referral link may earn the maintainer a commission.
+Thanks to [Monratis](https://github.com/Monratis), [Murphy605](https://github.com/Murphy605), [edgardmessias](https://github.com/edgardmessias) and the players who tested and documented controller behavior. Browse [community work](https://workshop.voltgeist.app/). Purchases through the EasySMX referral link may earn the maintainer a commission.
 
 - **Amjad AAYD**: Creator and maintainer of Voltgeist.
 - **EasySMX Kiin &amp; Team EasySMX**: Thank you for supplying an EasySMX X20 Pro and an EasySMX X01 for hands-on testing ([Shop EasySMX with `?ref=X20CTL`](https://www.easysmx.com/?ref=X20CTL)).
