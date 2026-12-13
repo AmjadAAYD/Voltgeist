@@ -1243,8 +1243,8 @@ export function PS5SettingsView({
                   />
                   <HairlineInfoRow
                     kicker="SPECIAL THANKS"
-                    title="Kiin from Team EasySMX"
-                    desc="Special thanks to Kiin from Team EasySMX for sending a free X20 Pro controller for direct hardware testing."
+                    title="EasySMX Kiin and Team EasySMX"
+                    desc="Special thanks to EasySMX Kiin and Team EasySMX for providing an X20 Pro and an X01 for testing."
                   />
                   <HairlineInfoRow
                     kicker="X10 BLUETOOTH PROTOCOL"

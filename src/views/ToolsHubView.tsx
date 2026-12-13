@@ -912,7 +912,7 @@ export function ToolsHubView({
                       <strong>Amjad AAYD</strong>, who designs and builds Voltgeist.
                     </p>
                     <p style={{ fontSize: 13, color: "#CBD8EE", lineHeight: 1.5 }}>
-                      Special thanks to <strong>Kiin from Team EasySMX</strong> for sending a free X20 Pro controller.
+                      Special thanks to <strong>EasySMX Kiin and Team EasySMX</strong> for providing an X20 Pro and an X01 for testing.
                     </p>
                     <p style={{ fontSize: 13, color: "#CBD8EE", lineHeight: 1.5 }}>
                       Thanks to <strong>Edgard (edgardmessias)</strong> for decoding the X10 Bluetooth protocol in EasyGamepad, and to <strong>Murphy605 (PadLab) &amp; diniskss</strong> for EasySMX D10 protocol, motion cadence, and WinUSB research.

@@ -81,6 +81,7 @@ Use the D-pad to move between Studio tools, or [open the interactive tour](https
 | **EasySMX X10** | KRLY / QMacro BLE (`0xFF00`) | BLE, USB, 2.4 GHz | Live battery (`0x31`), firmware read (`0x84`), face remaps, M1/M2 macros, motor test, hardware reset | Windows &amp; Linux |
 | **EasySMX D10** | Direct USB WinUSB + `2345:E062` | USB, 2.4 GHz | 500 Hz 6-axis IMU motion telemetry, special buttons, rumble, and PC Mode tuning | Windows &amp; Linux |
 | **EasySMX X15 / X05 Pro / Dune 8K** | PC Mode + Hardware Profile | USB, 2.4 GHz, BT | Live input telemetry, custom curves, macros, keyboard/mouse bindings, audio haptics | Windows &amp; Linux |
+| **[EasySMX X01](https://www.easysmx.com/products/easysmx-x01-multiplatform-wired-gaming-controller)** | Generic PC Mode if detected | Wired USB | Live inputs, stick and drift tests, software curves, remaps and macros for exposed inputs. No dedicated X01 profile, independent M1–M4 assignments, lighting control or onboard writes in v0.028. | Windows &amp; Linux · hardware unverified |
 
 ### GameSir Lineup (Native VID `0x3537`, Usage Page `0xFFF0`)
 
@@ -281,7 +282,7 @@ npm run tauri build
 Thanks to [Monratis](https://github.com/Monratis), [SalimKr](https://github.com/SalimKr), [SpookyyQ](https://github.com/SpookyyQ) and the players who tested and documented controller behavior. Browse [community work](https://workshop.voltgeist.app/). Purchases through the EasySMX referral link may earn the maintainer a commission.
 
 - **Amjad AAYD**: Creator and maintainer of Voltgeist.
-- **Kiin &amp; Team EasySMX**: Thank you for supplying an EasySMX X20 Pro and an EasySMX X01 for hands-on testing ([Shop EasySMX with `?ref=X20CTL`](https://www.easysmx.com/?ref=X20CTL)).
+- **EasySMX Kiin &amp; Team EasySMX**: Thank you for supplying an EasySMX X20 Pro and an EasySMX X01 for hands-on testing ([Shop EasySMX with `?ref=X20CTL`](https://www.easysmx.com/?ref=X20CTL)).
 - **[Edgard (edgardmessias) / EasyGamepad](https://github.com/edgardmessias/easygamepad)** (GPL-3.0-or-later): EasySMX X10 KRLY / QMacro BLE GATT protocol (`0xFF00` service, live battery, firmware, paged settings, remaps, macros, motor test, factory reset).
 - **[Murphy605 / PadLab](https://github.com/Murphy605/PadLab)** &amp; **diniskss** (GPL-3.0): EasySMX D10 Direct USB and 2.4 GHz receiver WinUSB IMU/rumble protocol and Code 28 recovery research.
 - **[Gopher360](https://github.com/Tylemagne/Gopher360)** (Tylemagne, GPL-3.0): Desktop mouse-control ergonomics inspiration.

@@ -687,7 +687,7 @@ def _render_thanks(y0: float, total_h: int, lights: list[_AmbientLight], ribbons
         f'<text x="500" y="117" text-anchor="middle" class="s" font-size="38" font-weight="800" letter-spacing="-0.9" fill="{TEXT_PRIMARY}">Thank you, EasySMX Kiin</text>'
         f'<text x="500" y="163" text-anchor="middle" class="s" font-size="38" font-weight="800" letter-spacing="-0.9" fill="{TEXT_PRIMARY}">&amp; Team EasySMX</text>'
         f'<g clip-path="url(#tk_lct)"><rect class="tkled" x="386" y="184" width="456" height="4" fill="url(#tk_led)"/></g>'
-        f'<text x="500" y="226" text-anchor="middle" class="s" font-size="15.5" font-weight="500" fill="{TEXT_SECONDARY}">for supplying an EasySMX X20 Pro to build and test Voltgeist.</text>'
+        f'<text x="500" y="226" text-anchor="middle" class="s" font-size="15.5" font-weight="500" fill="{TEXT_SECONDARY}">for supplying an X20 Pro and an X01 to test Voltgeist.</text>'
         f'<rect x="44" y="10" width="912" height="258" rx="16" fill="none" stroke="{BORDER_GLASS}" stroke-opacity="0.24" stroke-width="1"/>'
         f'<line x1="68" y1="11" x2="932" y2="11" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>'
     )
@@ -1029,7 +1029,7 @@ def _render_credits(y0: float, total_h: int, lights: list[_AmbientLight], ribbon
     defs_bg, bg_g = _ps5_bg(0, y0, W, h, total_h, lights, ribbons, "c_credits")
     style = f".s{{font-family:{FONT_SANS}}}.m{{font-family:{FONT_MONO}}}"
     lines = [
-        ("Amjad AAYD", "Creator & maintainer of Voltgeist · Special thanks to Kiin & Team EasySMX for hardware testing."),
+        ("Amjad AAYD", "Creator & maintainer of Voltgeist · Thanks to EasySMX Kiin & Team EasySMX for hardware testing."),
         ("EasyGamepad (Edgard)", "GPL-3.0 EasySMX X10 KRLY / QMacro BLE GATT protocol (0xFF00 battery, remaps, macros)."),
         ("PadLab (Murphy605 & diniskss)", "GPL-3.0 EasySMX D10 Direct USB & 2.4 GHz WinUSB IMU/rumble protocol research."),
         ("GameSir OSS Community", "ucon, gamesir-linux-tools, gamesir-reverse-engineering & gamesir-connect-codec (MIT) + Gopher360."),
