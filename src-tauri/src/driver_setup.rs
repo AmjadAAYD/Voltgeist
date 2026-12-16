@@ -70,7 +70,7 @@ pub fn probe_pc_driver_health() -> PcDriverHealth {
     let probe = probe_driver_environment();
     let in_filters = query_hid_upper_filters_has_hidhide();
     let orphan_risk = in_filters && !probe.hidhide_installed;
-    let summary = if orphan_risk {
+    let summary = if cfg!(target_os = "linux") { probe.summary.clone() } else if orphan_risk {
         "Warning: Orphan HidHide entry detected in HID UpperFilters (may block Bluetooth). Click Repair Bluetooth.".into()
     } else if probe.vigembus_installed && in_filters {
         "ViGEmBus ready (BT-safe) · HidHide filter present (use Repair if Bluetooth stops working).".into()
@@ -127,7 +127,7 @@ pub fn install_vigembus_driver() -> DriverActionResult {
                 "--max-time",
                 "90",
                 "-H",
-                "User-Agent: Voltgeist/0.27",
+                "User-Agent: Voltgeist/0.29.0",
                 "-o",
             ])
             .arg(&dest)
@@ -230,37 +230,21 @@ pub fn install_vigembus_driver() -> DriverActionResult {
 
 #[cfg(target_os = "linux")]
 pub fn install_vigembus_driver() -> DriverActionResult {
-    // On Linux, PC Mode uses the kernel's built-in /dev/uinput + udev rules (zero third-party drivers).
-    let rules = r#"# Voltgeist controller & PC Mode udev rules
-KERNEL=="uinput", MODE="0660", GROUP="input", TAG+="uaccess"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3537", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="3537", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="413d", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="413d", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="2345", ATTR{idProduct}=="e062", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="eeef", ATTRS{idProduct}=="268a", MODE="0660", TAG+="uaccess"
-"#;
-    let tmp = std::env::temp_dir().join("99-voltgeist-controllers.rules");
-    if let Err(e) = fs::write(&tmp, rules) {
-        return DriverActionResult {
-            ok: false,
-            reboot_recommended: false,
-            message: format!("Could not write temporary udev rules: {e}"),
-            health: probe_pc_driver_health(),
-        };
-    }
-    let script = format!(
-        "install -m 644 '{}' /etc/udev/rules.d/99-voltgeist-controllers.rules && \
-         printf 'uinput\\n' > /etc/modules-load.d/voltgeist-uinput.conf && \
-         modprobe uinput && \
-         udevadm control --reload-rules && udevadm trigger",
-        tmp.to_string_lossy().replace('\'', "'\\''")
-    );
-    let out = Command::new("pkexec").args(["sh", "-c", &script]).output();
-    let _ = fs::remove_file(&tmp);
+    // Pass only the bundled rules to the authorization prompt, without a shared temp file.
+    const RULES: &str = include_str!("../../packaging/linux/70-voltgeist-controllers.rules");
+    let script = r#"set -eu
+        umask 022
+        printf '%s' "$1" > /etc/udev/rules.d/70-voltgeist-controllers.rules
+        printf 'uinput\n' > /etc/modules-load.d/voltgeist-uinput.conf
+        test -c /dev/uinput || modprobe uinput
+        udevadm control --reload-rules
+        udevadm trigger --subsystem-match=misc --sysname-match=uinput
+        udevadm trigger --subsystem-match=hidraw --subsystem-match=input --subsystem-match=usb
+        udevadm settle"#;
+    let out = Command::new("pkexec").args(["/bin/sh", "-c", script, "voltgeist", &RULES.replace("\r\n","\n")]).output();
     let after = probe_pc_driver_health();
     match out {
-        Ok(o) if o.status.success() => DriverActionResult {
+        Ok(o) if o.status.success() && after.vigembus_installed => DriverActionResult {
             ok: true,
             reboot_recommended: false,
             message: "Installed Linux PC Mode uinput module and controller udev rules. Replug your controller if it was already connected.".into(),
@@ -278,7 +262,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="eeef", ATTRS{idProduct}=="268a", MODE="0660"
         Err(e) => DriverActionResult {
             ok: false,
             reboot_recommended: false,
-            message: format!("pkexec unavailable ({e}). Run packaging/linux/install-linux.sh --with-pc-mode with sudo."),
+            message: format!("pkexec unavailable ({e}). Use the Linux setup instructions in the package."),
             health: after,
         },
     }

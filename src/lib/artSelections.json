@@ -1,0 +1,634 @@
+{
+  "valorant": [
+    {
+      "url": "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news_live/41a9316861671756f6f2bdedcde60f99e37de0d4-3840x2160.jpg",
+      "label": "Riot Games · Agent Mastery",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news/083baed63d306ee9ba41df4971ac0f6bb0222032-1920x1080.jpg",
+      "label": "Riot Games · Iso",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/b393409d-5a22-4e09-9b4d-23f43a06388e.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 8000,
+      "height": 4500
+    },
+    {
+      "url": "https://images.launchbox-app.com/0b914968-d5c9-48a1-8fe7-c36bc27f39ac.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/bc44a418-119f-49b7-bf1e-e5cf5f2e89fc.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.launchbox-app.com/88decab0-a7c6-4d71-b586-6fd97ea00837.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 2400,
+      "height": 1350
+    },
+    {
+      "url": "https://images.launchbox-app.com/72ae937f-5ff1-4f3e-9629-af11bee08257.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/3995bcb2-189a-431b-9fa5-37b347b68bda.jpg",
+      "label": "LaunchBox · Art 6",
+      "width": 2560,
+      "height": 1440
+    }
+  ],
+  "fortnite": [
+    {
+      "url": "https://images.launchbox-app.com/d865cd4f-a13b-429b-a85b-6800671012ee.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/de3bc10d-3438-4c3b-90e0-0a402f65b859.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/21b3f9ed-ba5c-4ab3-8d88-67ceb438e036.png",
+      "label": "LaunchBox · Art 3",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_2664273e-7a59-487d-b48b-ba6bca3ea94f.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_a5a6b743-5991-458d-afcc-819d86dad844.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/e19ea493-4a73-433f-9e8f-7270f8077734.jpg",
+      "label": "LaunchBox · Art 6",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "rocket league": [
+    {
+      "url": "https://images.launchbox-app.com/4d58aa0b-0482-48b7-8da2-d923109e8adc.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/c1b250fa-cc05-42db-b12f-7a057d097fdc.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/9036925/a5b7f2a420d9ee8e0d14d4c16836d49fd07c71cc.png",
+      "label": "Rocket League · Streets Arena",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/9036925/f3a4aca3a89404898b610dc046bc8e79644416bb.png",
+      "label": "Rocket League · Rivalry Faceoff",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/9036925/849ed2d803a4f80b61dfee555222fc343289e34c.png",
+      "label": "Rocket League · Champions Road",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/9036925/45b0c515ff128223eda3e76973eaf68d32a24e23.png",
+      "label": "Rocket League · Season 19 Arena",
+      "width": 1920,
+      "height": 622
+    }
+  ],
+  "genshin impact": [
+    {
+      "url": "https://images.launchbox-app.com/0bc39843-6fda-4f26-aaa1-838e4cdbd8ab.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/cac49cd3-bbe8-47c6-9536-76d2f53226cd.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/d38c19ae-37d5-4a8d-afcb-e7770c70f737.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 2048,
+      "height": 1152
+    },
+    {
+      "url": "https://images.launchbox-app.com/24523bcc-7bf7-46f5-b7d8-2cd3e565436d.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/6a8f08ca-93a9-4ad0-adef-71e37a57a130.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/27cb4341-1705-4505-aa0b-7e9ec4a5a38a.jpg",
+      "label": "LaunchBox · Art 6",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/b303cfb8-422d-4a9e-9184-16fa765c2d65.jpg",
+      "label": "LaunchBox · Art 7",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/137fb87a-d7b2-4bf4-871b-c12b4d895233.jpg",
+      "label": "LaunchBox · Art 8",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/5e48d5e0-b321-482c-87a3-7a6b6de4cab5.jpg",
+      "label": "LaunchBox · Art 9",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/0c2f6477-0803-4aff-bb6b-ba63b16e4f70.jpg",
+      "label": "LaunchBox · Art 10",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/3ac16bc0-266c-4504-83e6-effb1c90f119.jpg",
+      "label": "LaunchBox · Art 11",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "roblox": [
+    {
+      "url": "https://images.launchbox-app.com/396d4a28-fc35-4ae9-af10-39b7b6734b5f.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/e568fb7a-e53a-4719-9104-67330f3efad0.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "overwatch 2": [
+    {
+      "url": "https://images.launchbox-app.com/6de6f7f2-2a06-493f-b5be-83f4fadd5f18.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3200,
+      "height": 1800
+    }
+  ],
+  "counter strike 2": [
+    {
+      "url": "https://images.launchbox-app.com/6e03c3c9-b8cf-4eb1-a2f7-a185bd322ed3.jpg",
+      "label": "LaunchBox · Key Art",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/3381077/e0204c6b59d67ae2ec12a6e22618b1f5bced9eeb.png",
+      "label": "Valve · Cobble Castle",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/3381077/4ed02f2b255f00b0de9990145958bd576281ea78.png",
+      "label": "Valve · Rush Hour Agents",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/3381077/3d86068058d7307316479412ddb77ab9281cbba6.png",
+      "label": "Valve · Counter-Strike 2 Silhouette",
+      "width": 1920,
+      "height": 622
+    },
+    {
+      "url": "https://clan.fastly.steamstatic.com/images/3381077/a2b70df6a545f72e6a09c74949b16e758dd6752d.png",
+      "label": "Valve · The Return Of Cache",
+      "width": 1920,
+      "height": 622
+    }
+  ],
+  "cyberpunk 2077": [
+    {
+      "url": "https://images.launchbox-app.com/r2_554d248b-bd43-41e2-83a9-6cfc7b13ea1b.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_fc03bbb3-5bda-4eda-aa6c-775c2bb5d7c8.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_f3445a69-9625-4a5d-8cf5-7ba711452ca1.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_0c75d703-9aef-461d-b6c6-7ff3ac2e93c0.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_c92076ef-e2ce-42ca-bf28-76d38c3b38fc.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/6cefee68-cc23-4020-bd53-83f465efe8d3.jpg",
+      "label": "LaunchBox · Art 6",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/4eb5dfac-4a02-4eac-82c9-39a450ab27d6.jpg",
+      "label": "LaunchBox · Art 7",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/ab70d789-5d7b-4293-921f-056ec8563b2a.jpg",
+      "label": "LaunchBox · Art 8",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/4fa83c47-3807-4e9e-888c-4b8d3c2fdce1.jpg",
+      "label": "LaunchBox · Art 9",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "league of legends": [
+    {
+      "url": "https://images.launchbox-app.com/b9fdc708-a227-4037-baa9-47450982d248.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/d76d0ed6-5879-4159-82c3-2d0e51e81b16.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 2048,
+      "height": 1223
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_67709c66-8748-461e-8fe4-228931917cee.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/210d00e0-024d-4e8f-aa1e-bc2081980a5d.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/00877877-8293-4a8b-9c48-7608bb05cb93.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_fa78cf86-742f-4e6a-b3d6-4b74f5e89d75.jpg",
+      "label": "LaunchBox · Art 6",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/2d4910f4-7393-408a-ac9b-feabc5a3b33d.jpg",
+      "label": "LaunchBox · Art 7",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/790337fb-a086-4f61-b4eb-3cbc074bf336.jpg",
+      "label": "LaunchBox · Art 8",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "elden ring": [
+    {
+      "url": "https://images.launchbox-app.com/01a7a6ba-14ea-4232-a741-59b12ee05a29.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/cdd07370-eb5c-4a1c-a79c-92f4b9670d0d.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/0d610e66-9322-4acd-9205-3c55fd661ce9.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/a1a84e0e-c2d2-4320-8013-96bbae409399.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/b7570b98-5ad2-4b80-8731-b4854ca1139b.jpg",
+      "label": "LaunchBox · Art 5",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "halo infinite": [
+    {
+      "url": "https://images.launchbox-app.com/52096c16-f9cc-4351-92a9-8958d400078f.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 7680,
+      "height": 4320
+    },
+    {
+      "url": "https://images.launchbox-app.com/163c3f0f-4886-4436-a4d2-2fbd27108ed9.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/3a1af7a2-98e5-4c42-bcad-bb19e1da74c1.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "black myth wukong": [
+    {
+      "url": "https://images.launchbox-app.com/88e0cc0a-5913-4315-b5d5-062152a6253f.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_d768695f-a645-480a-93d9-0972e4e966ca.jpeg",
+      "label": "LaunchBox · Art 2",
+      "width": 5120,
+      "height": 2880
+    },
+    {
+      "url": "https://images.launchbox-app.com/1b79caa1-ba52-4bfa-bda6-51b30b4b2580.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "minecraft": [
+    {
+      "url": "https://images.launchbox-app.com/8c21a1aa-1158-460e-80ce-258f5d3ca7b4.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "apex legends": [
+    {
+      "url": "https://images.launchbox-app.com/ee7f03eb-992f-4ec7-81db-29c2f1b45249.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 4000,
+      "height": 2250
+    },
+    {
+      "url": "https://images.launchbox-app.com/6615e2ad-29c0-40e5-9331-e407d743b994.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 3000,
+      "height": 1687
+    }
+  ],
+  "forza horizon 5": [
+    {
+      "url": "https://images.launchbox-app.com/5057f80f-df5e-4b9d-9c2c-e71a23a4dcb0.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "witcher 3 wild hunt": [
+    {
+      "url": "https://images.launchbox-app.com/67d2ef51-be62-488c-a674-8ca5d08763f2.png",
+      "label": "LaunchBox · Art 1",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/c933f00b-15cb-4626-a296-a67e85dfb6ac.png",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/494200f8-2f41-4920-844e-553853a27ae7.png",
+      "label": "LaunchBox · Art 3",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/9e73f12c-b296-48a9-bd10-acd8313afc3d.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.launchbox-app.com/25b9f232-d6e7-4cf0-ab6e-927a57852702.png",
+      "label": "LaunchBox · Art 5",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/c8ea5d1b-53b6-4228-a8dc-6a59ee166d08.png",
+      "label": "LaunchBox · Art 6",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_96f3384c-6b16-4097-83a2-8e97e033cdcc.jpg",
+      "label": "LaunchBox · Art 7",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/dbdf9cf5-669c-4294-9b3d-8cb16548b8dc.jpg",
+      "label": "LaunchBox · Art 8",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/1195ec2a-fbf2-43f7-b0fc-5e73948b6917.jpg",
+      "label": "LaunchBox · Art 9",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "armored core vi fires of rubicon": [
+    {
+      "url": "https://images.launchbox-app.com/637026e2-e2c9-4357-863e-1088e1decd17.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    }
+  ],
+  "sekiro shadows die twice": [
+    {
+      "url": "https://images.launchbox-app.com/r2_816757db-721a-4e3d-a0bd-be5cdd43c3b7.jpg",
+      "label": "LaunchBox · Art 1",
+      "width": 3840,
+      "height": 2160
+    },
+    {
+      "url": "https://images.launchbox-app.com/4b97db3d-ff62-421a-90ed-468c947bb320.jpg",
+      "label": "LaunchBox · Art 2",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_0f8a1aa7-6477-4a79-b5b4-a50d32771b66.jpg",
+      "label": "LaunchBox · Art 3",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "url": "https://images.launchbox-app.com/r2_16807ccd-7032-4e66-99ff-f4e22a7720cb.jpg",
+      "label": "LaunchBox · Art 4",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "wallpaper engine": [
+    {
+      "url": "https://images.unsplash.com/photo-1519681393784-d120267933ba?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Alpine sky · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1511300636408-a63a89df3482?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Reflection · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1470770841072-f978cf4d019e?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Lakeside · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1462331940025-496dfbfc7564?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Nebula · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Summit · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1470252649378-9c29740c9fa8?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Daybreak · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Highlands · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Desert road · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1472214103451-9374bd1c798e?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Valley · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1518837695005-2083093ee35b?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Swell · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1470071459604-3b5ec3a7fe05?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Ridgeline · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1500534623283-312aade485b7?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Last light · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1493246507139-91e8fad9978e?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Glacial lake · Unsplash",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1500534314209-a25ddb2bd429?w=2560&q=85&fit=crop&crop=entropy&h=1440",
+      "label": "Afterglow · Unsplash",
+      "width": 2560,
+      "height": 1440
+    }
+  ]
+}

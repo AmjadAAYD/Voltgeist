@@ -1,3 +1,4 @@
+import {uiText} from "../uiText";
 import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { playCue } from "../audio";
@@ -157,8 +158,8 @@ const GUIDE_DATA: Record<MiniGuideTopic, GuideMeta> = {
         text: "Turn PC Mode LIVE to reveal the Keyboard tab right underneath in the left rail for full pad-to-keyboard bindings.",
       },
       {
-        title: "Real ViGEmBus + Snap Tap + Rapid Trigger",
-        text: "Runs your curves, SOCD Last-Input Priority, and rapid triggers over a clean virtual Xbox 360 controller at up to 1000 Hz.",
+        title: "Virtual gamepad, Snap Tap and Rapid Trigger",
+        text: "Runs your curves, SOCD Last-Input Priority, and rapid triggers on the virtual gamepad. Actual timing depends on your system.",
       },
       {
         title: "Instant Emergency Pause Chord",
@@ -482,19 +483,9 @@ export function HorizonMiniGuide({
 }) {
   const data = GUIDE_DATA[topic];
   const [tipIdx, setTipIdx] = useState(0);
-  const [hovered, setHovered] = useState(false);
-
   useEffect(() => {
     setTipIdx(0);
   }, [topic]);
-
-  useEffect(() => {
-    if (hovered) return;
-    const id = window.setInterval(() => {
-      setTipIdx((i) => (i + 1) % data.tips.length);
-    }, 7800);
-    return () => window.clearInterval(id);
-  }, [hovered, data.tips.length]);
 
   const tip = data.tips[tipIdx % data.tips.length];
 
@@ -504,8 +495,8 @@ export function HorizonMiniGuide({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+
+
       className="hz-liquid-glass"
       style={{
         borderRadius: 16,
@@ -553,7 +544,7 @@ export function HorizonMiniGuide({
               textTransform: "uppercase",
             }}
           >
-            {data.eyebrow}
+            {uiText(data.eyebrow)}
           </span>
 
           <div style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
@@ -601,10 +592,10 @@ export function HorizonMiniGuide({
             transition={{ duration: 0.18 }}
           >
             <div style={{ fontSize: 12.5, fontWeight: 700, color: "#FFFFFF", lineHeight: 1.25 }}>
-              {tip.title}
+              {uiText(tip.title)}
             </div>
             <div style={{ fontSize: 11.2, color: "rgba(212, 228, 250, 0.78)", marginTop: 2, lineHeight: 1.4 }}>
-              {tip.text}
+              {uiText(tip.text)}
             </div>
           </motion.div>
         </AnimatePresence>

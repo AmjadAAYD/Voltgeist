@@ -6,7 +6,6 @@ export function GameDatabaseSettingsPanel() {
   const [status, setStatus] = useState<GameDbStatus | null>(null);
   const [cfg, setCfg] = useState<GameDbProviderConfig | null>(null);
   const [saving, setSaving] = useState(false);
-  const [syncingLb, setSyncingLb] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
@@ -28,30 +27,12 @@ export function GameDatabaseSettingsPanel() {
       const next = await backend.saveGameDbConfig(cfg);
       setStatus(next);
       setCfg(next.config);
+      window.dispatchEvent(new Event("voltgeist-gallery-refresh"));
       setFeedback("Saved game database provider settings.");
     } catch (e) {
       setFeedback(String(e));
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handleSyncLaunchBox() {
-    if (syncingLb) return;
-    playCue("button");
-    setSyncingLb(true);
-    setFeedback("Downloading LaunchBox Metadata.zip and building local index (100,000+ titles)...");
-    try {
-      const next = await backend.syncLaunchboxDatabase();
-      setStatus(next);
-      setCfg(next.config);
-      setFeedback(
-        `Synced LaunchBox GamesDB cleanly: ${next.launchbox_indexed_games.toLocaleString()} games indexed locally with covers, logos, and fanart.`
-      );
-    } catch (e) {
-      setFeedback(`LaunchBox sync failed: ${String(e)}`);
-    } finally {
-      setSyncingLb(false);
     }
   }
 
@@ -68,29 +49,11 @@ export function GameDatabaseSettingsPanel() {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <div>
-        <h2
-          style={{
-            margin: 0,
-            fontFamily: "var(--font-display)",
-            fontSize: 22,
-            fontWeight: 500,
-            color: "#FFFFFF",
-          }}
-        >
-          Game Metadata & Artwork Databases
-        </h2>
-        <p style={{ margin: "6px 0 0", fontSize: 13, color: "rgba(214, 224, 240, 0.74)" }}>
-          Expand game recognition, canonical names, genres, icons, clear logos, and wallpapers
-          across LaunchBox GamesDB, Steam Storefront, SteamGridDB, TheGamesDB, IGDB, and EmuMovies.
-        </p>
-      </div>
-
       {/* Live Index Summary + 1-Click LaunchBox Sync */}
       <div
         style={{
           padding: 18,
-          borderRadius: 18,
+          borderRadius: 6,
           background: "rgba(12, 18, 32, 0.74)",
           border: "1px solid rgba(96, 165, 250, 0.24)",
           display: "flex",
@@ -109,50 +72,16 @@ export function GameDatabaseSettingsPanel() {
         >
           <div>
             <div style={{ fontSize: 15, fontWeight: 600, color: "#FFFFFF" }}>
-              LaunchBox GamesDB (Zero API Key)
+              Voltgeist game catalog
             </div>
-            <div style={{ fontSize: 12.5, color: "rgba(203, 213, 225, 0.76)", marginTop: 2 }}>
-              {status && status.launchbox_indexed_games > 0
-                ? `${status.launchbox_indexed_games.toLocaleString()} titles indexed locally from gamesdb.launchbox-app.com`
-                : "Not synced yet. Sync once to index 100,000+ PC & console games locally for instant offline matching and official artwork."}
+            <div style={{fontSize:13,color:"#c8d2de",marginTop:6}}>
+              138,983 titles online · {status?.launchbox_indexed_games.toLocaleString()??"…"} indexed locally
             </div>
           </div>
-          <button
-            type="button"
-            data-testid="sync-launchbox-db-btn"
-            disabled={syncingLb}
-            onClick={() => void handleSyncLaunchBox()}
-            className="ps5-frosted-pill-primary"
-            style={{ height: 38, padding: "0 18px", fontSize: 12.5 }}
-          >
-            {syncingLb
-              ? "Syncing LaunchBox DB..."
-              : status && status.launchbox_indexed_games > 0
-                ? "Refresh LaunchBox Index"
-                : "Sync LaunchBox DB (100K+)"}
-          </button>
         </div>
-
-        {status && status.active_providers.length > 0 && (
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {status.active_providers.map((p) => (
-              <span
-                key={p}
-                style={{
-                  fontSize: 11,
-                  fontWeight: 600,
-                  padding: "4px 10px",
-                  borderRadius: 999,
-                  background: "rgba(37, 99, 235, 0.22)",
-                  border: "1px solid rgba(96, 165, 250, 0.36)",
-                  color: "#DBEAFE",
-                }}
-              >
-                {p}
-              </span>
-            ))}
-          </div>
-        )}
+        <div style={{fontSize:14,lineHeight:1.6,color:"#bcc8db"}}>
+          Search loads a small group of matching titles from Cloudflare. Common games and recent results stay on this device. Artwork loads separately, with a 500 MiB cache limit.
+        </div>
       </div>
 
       {/* Optional Multi-Provider API Keys & Sync Directory */}
@@ -160,7 +89,7 @@ export function GameDatabaseSettingsPanel() {
         <div
           style={{
             padding: 18,
-            borderRadius: 18,
+            borderRadius: 6,
             background: "rgba(10, 14, 24, 0.68)",
             border: "1px solid rgba(255, 255, 255, 0.10)",
             display: "grid",

@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import { defineConfig } from "vite";
+// @ts-expect-error Local build plugin is JavaScript.
+import localize from "./tools/localize.mjs";
 import react from "@vitejs/plugin-react";
 
 const workshopProxy = {
@@ -11,7 +13,7 @@ const workshopProxy = {
 };
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [localize(),react()],
   clearScreen: false,
   build: {
     target: "es2022",

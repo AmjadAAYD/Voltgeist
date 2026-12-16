@@ -1,0 +1,8 @@
+name = "voltgeist-finish-delivery"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "api.voltgeist.app/controller-packs/*", zone_name = "voltgeist.app" }]
+[[r2_buckets]]
+binding = "FINISHES"
+bucket_name = "voltgeist-finishes"

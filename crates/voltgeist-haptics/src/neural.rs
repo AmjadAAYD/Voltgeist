@@ -1677,26 +1677,27 @@ impl NeuralHapticsEngine {
             rt *= right_bias;
         }
 
-        // Comfort tier + Master + Per-motor sliders (full-punch responsive curve so motors feel strong!)
+        // Comfort tier + Master + Rumble Boost + Per-motor balance (full-punch responsive curve)
         let comfort_gain = match cfg.comfort {
-            ComfortLevel::Feather => 0.72,
-            ComfortLevel::Balanced => 0.92,
-            ComfortLevel::FullPunch => 1.15,
+            ComfortLevel::Feather => 0.68,
+            ComfortLevel::Balanced => 0.96,
+            ComfortLevel::FullPunch => 1.25,
         };
         let master = f64::from(cfg.master_intensity_pct) / 100.0;
-        // Relative motor balance: 60% = 0.82x, 85% = 1.0x, 100% = 1.15x (0% = 0.0x)
+        let boost = (f64::from(cfg.pc_rumble_boost_pct.min(200)) / 100.0).clamp(0.0, 2.0);
+        // Relative motor balance: 0% mutes channel, 75-100% delivers full punch without stacking attenuation.
         let motor_gain = |pct: u8| -> f64 {
             if pct == 0 {
                 0.0
             } else {
-                (f64::from(pct) / 85.0).clamp(0.0, 1.25)
+                (f64::from(pct) / 80.0).clamp(0.0, 1.30)
             }
         };
 
-        let t_lg = (lg * master * comfort_gain * motor_gain(cfg.left_grip_pct)).clamp(0.0, 1.0);
-        let t_rg = (rg * master * comfort_gain * motor_gain(cfg.right_grip_pct)).clamp(0.0, 1.0);
-        let t_lt = (lt * master * comfort_gain * motor_gain(cfg.left_trigger_pct)).clamp(0.0, 1.0);
-        let t_rt = (rt * master * comfort_gain * motor_gain(cfg.right_trigger_pct)).clamp(0.0, 1.0);
+        let t_lg = (lg * master * comfort_gain * boost * motor_gain(cfg.left_grip_pct)).clamp(0.0, 1.0);
+        let t_rg = (rg * master * comfort_gain * boost * motor_gain(cfg.right_grip_pct)).clamp(0.0, 1.0);
+        let t_lt = (lt * master * comfort_gain * boost * motor_gain(cfg.left_trigger_pct)).clamp(0.0, 1.0);
+        let t_rt = (rt * master * comfort_gain * boost * motor_gain(cfg.right_trigger_pct)).clamp(0.0, 1.0);
 
         let att = 1.0 - (-dt / 0.012).exp();
         let rel = 1.0 - (-dt / 0.055).exp();

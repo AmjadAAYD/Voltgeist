@@ -1,3 +1,4 @@
+import {ArrivalChoice} from "../components/IntroOverlay";
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { StudioTabId } from "./StudioShell";
@@ -11,8 +12,8 @@ import { WindowChromeControls } from "./ControllerZone";
 import {
   GITHUB_ISSUES_URL,
   GITHUB_REPO_URL,
-  SUPPORT_KOFI_URL,
-  SUPPORT_REFERRAL_URL,
+  VOLTGEIST_HOME,
+  EASYSMX_HOME,
 } from "../components/SupportPopover";
 import { playCue } from "../audio";
 import { useEscapeLayer } from "../lib/escapeStack";
@@ -99,7 +100,7 @@ const HUB_TILES: HubTile[] = [
   {
     id: "support",
     title: "Support Voltgeist",
-    subtitle: "Ko-fi or 10% off EasySMX referral.",
+    subtitle: "Official websites.",
     accentBg: "rgba(244, 63, 94, 0.22)",
     accentBorder: "rgba(251, 113, 133, 0.44)",
     accentColor: "#FB7185",
@@ -108,7 +109,7 @@ const HUB_TILES: HubTile[] = [
   {
     id: "star",
     title: "Star on GitHub",
-    subtitle: "AmjadAAYD/Voltgeist",
+    subtitle: "AmjadAAYD/voltgeist",
     accentBg: "rgba(245, 158, 11, 0.22)",
     accentBorder: "rgba(251, 191, 36, 0.44)",
     accentColor: "#FCD34D",
@@ -252,19 +253,19 @@ export function ToolsHubView({
     playCue("enter");
     const title = encodeURIComponent(`[${fbCategory}] ${fbModel}`);
     const body = encodeURIComponent(
-      `Controller: ${fbModel}\nCategory: ${fbCategory}\nApp: Voltgeist V0.028\n\n${fbMessage.trim() || "(Please describe the issue or request here)"}`
+      `Controller: ${fbModel}\nCategory: ${fbCategory}\nApp: Voltgeist V0.029\n\n${fbMessage.trim() || "(Please describe the issue or request here)"}`
     );
     void backend
       .openExternalUrl(`${GITHUB_ISSUES_URL}?title=${title}&body=${body}`)
       .catch(() => {});
-    setFbSent("Opened prefilled feedback form on GitHub (AmjadAAYD/Voltgeist).");
+    setFbSent("Opened prefilled feedback form on GitHub (AmjadAAYD/voltgeist).");
   };
 
   const copyDiagnosticsBundle = () => {
     playCue("success");
     const payload = JSON.stringify(
       {
-        version: "V0.028",
+        version: "V0.029",
         timestamp: new Date().toISOString(),
         hardware: hwReport,
         protocolSelfTest: protoReport,
@@ -889,7 +890,7 @@ export function ToolsHubView({
                   />
                   <div>
                     <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 700 }}>
-                      Voltgeist (V0.028)
+                      Voltgeist (V0.029)
                     </h2>
                     <div style={{ fontSize: 13.5, color: "#A9B6C8", marginTop: 3 }}>
                       Native Rust + Tauri v2 controller studio for EasySMX, GameSir, and Xbox controllers.
@@ -912,7 +913,7 @@ export function ToolsHubView({
                       <strong>Amjad AAYD</strong>, who designs and builds Voltgeist.
                     </p>
                     <p style={{ fontSize: 13, color: "#CBD8EE", lineHeight: 1.5 }}>
-                      Special thanks to <strong>EasySMX Kiin and Team EasySMX</strong> for providing an X20 Pro and an X01 for testing.
+                      Special thanks to <strong>Kiin from Team EasySMX</strong> for sending a free X20 Pro controller.
                     </p>
                     <p style={{ fontSize: 13, color: "#CBD8EE", lineHeight: 1.5 }}>
                       Thanks to <strong>Edgard (edgardmessias)</strong> for decoding the X10 Bluetooth protocol in EasyGamepad, and to <strong>Murphy605 (PadLab) &amp; diniskss</strong> for EasySMX D10 protocol, motion cadence, and WinUSB research.
@@ -927,7 +928,7 @@ export function ToolsHubView({
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       {[
-                        { label: "GitHub · AmjadAAYD/Voltgeist", url: GITHUB_REPO_URL },
+                        { label: "GitHub · AmjadAAYD/voltgeist", url: GITHUB_REPO_URL },
                         { label: "EasySMX D10 Protocol & Motion · Murphy605/PadLab", url: "https://github.com/Murphy605/PadLab" },
                         { label: "Inspiration · ReynArts/ApexSenseBridge", url: "https://github.com/ReynArts/ApexSenseBridge" },
                         { label: "X10 Protocol · edgardmessias/easygamepad", url: "https://github.com/edgardmessias/easygamepad" },
@@ -964,7 +965,7 @@ export function ToolsHubView({
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
                   <button
                     type="button"
-                    onClick={() => void backend.openExternalUrl(SUPPORT_KOFI_URL).catch(() => {})}
+                    onClick={() => void backend.openExternalUrl(VOLTGEIST_HOME).catch(() => {})}
                     className="panel-navy ds-glass-hover"
                     style={{
                       padding: 22,
@@ -978,19 +979,19 @@ export function ToolsHubView({
                     }}
                   >
                     <div style={{ fontSize: 18, fontWeight: 700, color: "#FF7597" }}>
-                      Buy Me a Coffee (Ko-fi)
+                      Voltgeist website
                     </div>
                     <div style={{ fontSize: 13.5, color: "#A9B6C8" }}>
-                      Support Voltgeist development directly on Ko-fi.
+                      Explore Voltgeist and supported devices.
                     </div>
                     <div style={{ fontSize: 12.5, color: "#93C5FD", marginTop: 4 }}>
-                      Open Ko-fi &#x2197;
+                      Visit Voltgeist &#x2197;
                     </div>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => void backend.openExternalUrl(SUPPORT_REFERRAL_URL).catch(() => {})}
+                    onClick={() => void backend.openExternalUrl(EASYSMX_HOME).catch(() => {})}
                     className="panel-navy ds-glass-hover"
                     style={{
                       padding: 22,
@@ -1004,13 +1005,13 @@ export function ToolsHubView({
                     }}
                   >
                     <div style={{ fontSize: 18, fontWeight: 700, color: "#34D399" }}>
-                      Use My EasySMX Referral (10% Off)
+                      EasySMX store
                     </div>
                     <div style={{ fontSize: 13.5, color: "#A9B6C8" }}>
-                      Get 10% off controllers at easysmx.com while supporting Voltgeist.
+                      Browse official EasySMX controllers.
                     </div>
                     <div style={{ fontSize: 12.5, color: "#93C5FD", marginTop: 4 }}>
-                      Open EasySMX Store (10% Off) &#x2197;
+                      Open EasySMX store &#x2197;
                     </div>
                   </button>
                 </div>
@@ -1222,7 +1223,7 @@ export function ToolsHubView({
               <div style={{ fontSize: 12, color: "#A9B6C8", marginTop: 2 }}>
                 {updateInfo?.available
                   ? `Voltgeist V${updateInfo.available.version} is out. You have V${updateInfo.current_version}.`
-                  : `You are on the latest release (V${updateInfo?.current_version ?? "0.028"}).`}
+                  : `You are on the latest release (V${updateInfo?.current_version ?? "0.029"}).`}
               </div>
             </div>
           </div>
@@ -1271,12 +1272,13 @@ export function ToolsHubView({
               {introAtLaunch
                 ? muted
                   ? "Plays without sound."
-                  : "Plays with sound at launch."
+                  : "Plays silently at launch."
                 : "Skipped at launch."}
             </div>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <ArrivalChoice/>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12.5, cursor: "pointer" }}>
               <TogglePill checked={introAtLaunch} onToggle={onToggleIntroAtLaunch} label="At launch" />
               <span>At launch</span>

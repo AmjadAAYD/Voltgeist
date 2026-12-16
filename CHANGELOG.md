@@ -1,5 +1,22 @@
 # Changelog
 
+## [V0.029] - 2026-12-16
+
+### Controller support
+- Configure supported GameSir and 8BitDo controllers alongside EasySMX. Hardware features depend on model, connection and firmware. Some models support PC Mode only.
+- Select 8–12 bit stick resolution per bank on the GameSir G7 Pro 8K. Requested resolution may differ from device output.
+- Switch between 2D and interactive 3D views, with 47 finishes downloaded as needed. First use of each 3D finish requires internet access unless its pack is installed locally.
+- Preview lighting, mapping and X20 Pro screen artwork. Test stick motion, trigger travel and buttons, or record intermittent disconnects in Diagnostics.
+
+### Studio and Community
+- Try optional Play & Learn lessons with a gamepad or sample inputs. Compare curves and save a separate setup.
+- Updated game profiles, keyboard and mouse controls, haptics, desktop overlay and the compact game status display.
+- Updated Workshop profiles, badges, handle checks and wallpaper moderation. Added 13 interface languages including right-to-left Arabic. Some system messages may still appear in English.
+- Added Linux input and desktop integrations, startup animation options and checksum checks for updates.
+
+### Installing
+Choose the Windows setup EXE, portable EXE or MSI. Linux packages include a Debian package, AppImage and setup archive. Back up profiles before upgrading. Windows packages are unsigned. Physical writes and reported diagnostics have not been verified on every model.
+
 ## [V0.028] - 2026-12-11
 
 Full Rust + Tauri v2 + React 19 rewrite of Voltgeist uniting Windows and Linux on one lean native codebase. Introduces native GameSir HID support (`VID 0x3537`), a transparent always-on-top 3D Controller and Battery HUD Overlay with a frosted console glass pill bar and per-game saved placement, a multi-provider Game Metadata and Artwork Database engine (LaunchBox GamesDB, SteamGridDB, TheGamesDB, IGDB, EmuMovies) with direct game-file scanning and native Win32 `ShellExecuteW` launching, accurate cross-transport battery telemetry across GameSir, EasySMX, and Xbox controllers, full GameSir and Xbox colorway editions with rear paddles, live ECDSA P-256 Community profile registration and badge equipping, the Horizon Console-OS shell, global Guide-button daemon, Quick Tray Blade, Discord Rich Presence, Smart Diagnosis, Disconnect Watchdog, and Integrated-GPU Fast Mode. The legacy `.NET 10` codebase from `V0.027` remains archived on branch [`legacy/v0.027-dotnet`](https://github.com/AmjadAAYD/voltgeist/tree/legacy/v0.027-dotnet).

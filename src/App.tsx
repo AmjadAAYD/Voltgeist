@@ -1,3 +1,6 @@
+import {useTaskbarPercent} from "./lib/taskbar";
+import {LiveController} from "./components/LiveController";
+import {useGameProfiles} from "./hooks/useGameProfiles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { listen } from "@tauri-apps/api/event";
@@ -46,16 +49,23 @@ import { ConsoleContextMenu, type ContextMenuItem } from "./components/ConsoleCo
 import { ThemeRestartModal } from "./components/ThemeRestartModal";
 import { TrayQuickPopover } from "./components/TrayQuickPopover";
 import { PS5AccessoryPicker } from "./views/ps5/PS5AccessoryPicker";
+import { invoke } from "@tauri-apps/api/core";
+import { Welcome, useWelcome } from "./components/Welcome";
+import { applyLocale } from "./uiText";
 import { LANGUAGES, tr, type AppLang } from "./i18n";
 import { useFocusModeLock, useFocusModeState } from "./lib/focusMode";
 import {
   buildGameSirFullApplyPayload,
-  loadGameSirStudioConfig,
+  loadGameSirStudioConfig as loadModelConfig,
   loadGameSirWorkspace,
-  saveGameSirStudioConfig,
+  saveGameSirStudioConfig as saveModelConfig,
 } from "./lib/gamesirStorage";
 import { bootPreloadDashboardMedia, setOfflineArtworkMode } from "./lib/gameCovers";
-import { playTriggerRumbleFrame, stopTriggerRumble, supportsTriggerRumble } from "./lib/triggerRumble";
+import {
+  fireTriggerRumbleFrame,
+  stopTriggerRumble,
+  supportsTriggerRumble,
+} from "./lib/triggerRumble";
 import { useConsoleNav } from "./hooks/useConsoleNav";
 import {
   countStudioConfigDiffs,
@@ -220,7 +230,15 @@ function loadStudioConfig(): StudioConfigState {
   return createDefaultStudioConfig();
 }
 
+import {PlayLearn} from "./components/PlayLearn";
 export function App() {
+  const [learning,learn]=useState(false);
+  useEffect(()=>{
+    const open=()=>learn(true);
+    window.addEventListener("vg-learn",open);
+    return ()=>window.removeEventListener("vg-learn",open);
+  },[]);
+  const [legacyConfig] = useState(() => ({ current: loadStudioConfig() }));
   const [appState, setAppState] = useState<AppState | null>(null);
   const [catalog, setCatalog] = useState<ControllerCatalogEntry[]>([]);
   const [presets, setPresets] = useState<DiscoveryPreset[]>([]);
@@ -235,6 +253,8 @@ export function App() {
   const [studioConfig, setStudioConfig] = useState<StudioConfigState>(() =>
     loadStudioConfig()
   );
+  const studioConfigRef = useRef(studioConfig);
+  studioConfigRef.current = studioConfig;
   const [flipped, setFlipped] = useState(false);
   const [pickerSlot, setPickerSlot] = useState<number | null>(null);
   const [showEcoDetails, setShowEcoDetails] = useState(false);
@@ -244,13 +264,20 @@ export function App() {
     shouldPlayWakeIntroAtBoot() ? "waking" : "done"
   );
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const promptedVersion = useRef("");
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [muted, setMuted] = useState(() => isAudioMuted());
   const [languageIdx, setLanguageIdx] = useState(() => loadInitialLangIdx());
+  useEffect(() => {
+    const lang = LANGUAGES[languageIdx];
+    document.documentElement.lang = lang === "PT" ? "pt-BR" : lang === "ZH" ? "zh-CN" : lang.toLowerCase();
+    document.documentElement.dir = lang === "AR" ? "rtl" : "ltr";
+  }, [languageIdx]);
   const [pendingRestartTheme, setPendingRestartTheme] = useState<AppTheme | null>(null);
   const [guideControlSignal, setGuideControlSignal] = useState(0);
-  const [autoUpdate, setAutoUpdate] = useState(true);
+  const [autoUpdate, setAutoUpdate] = useState(()=>loadBoolPref("voltgeist.autoUpdate",true));
+  useEffect(()=>{localStorage.setItem("voltgeist.autoUpdate",autoUpdate?"1":"0")},[autoUpdate]);
   const [offlineMode, setOfflineMode] = useState(false);
   const [currentlyPlaying, setCurrentlyPlaying] = useState<ForegroundGameMatch | null>(null);
   const [applyFeedback, setApplyFeedback] = useState<string | null>(null);
@@ -260,6 +287,7 @@ export function App() {
     loadCachedIdentity()
   );
   const [identityHydrated, setIdentityHydrated] = useState(false);
+  const welcome = useWelcome();
   const [showHandleClaimPrompt, setShowHandleClaimPrompt] = useState(false);
   const handlePromptCheckedRef = useRef(false);
   const [discordEnabled, setDiscordEnabled] = useState<boolean>(() =>
@@ -283,6 +311,9 @@ export function App() {
     return new URLSearchParams(window.location.search).get("popover") === "1";
   });
   const pcRuntimeActiveRef = useRef(false);
+  useEffect(() => {
+    if (!showIntro || inTrayPopover) document.getElementById("vg-arrival")?.setAttribute("hidden", "");
+  }, [showIntro, inTrayPopover]);
   const autoRgbReadDoneRef = useRef(false);
   const lastAutoPcSlotKeyRef = useRef<string | null>(null);
   const focusMode = useFocusModeState();
@@ -325,7 +356,10 @@ export function App() {
         prev &&
         prev.handle === id.handle &&
         prev.uid === id.uid &&
-        prev.role_label === id.role_label
+        prev.role_label === id.role_label &&
+        prev.equipped_badge === id.equipped_badge &&
+        prev.pfp_url === id.pfp_url && prev.karma === id.karma && prev.uploads === id.uploads &&
+        JSON.stringify(prev.badges) === JSON.stringify(id.badges)
       ) {
         return prev;
       }
@@ -404,8 +438,11 @@ export function App() {
           const loaded = stripTransientPcModes(
             sanitizeStudioConfig(JSON.parse(diskConfigRaw) as Partial<StudioConfigState>)
           );
-          setSavedConfigBaseline(loaded);
-          setStudioConfig(loaded);
+          legacyConfig.current = loaded;
+          if (!state.slots.length) {
+            setSavedConfigBaseline(loaded);
+            setStudioConfig(loaded);
+          }
         } catch {
           // Keep default config if file is malformed
         }
@@ -415,22 +452,22 @@ export function App() {
       const view = params.get("view");
       if (params.get("mockUpdate") === "1") {
         setUpdateInfo({
-          current_version: "0.028",
+          current_version: "0.029",
           available: {
-            tag: "v0.028",
-            version: "0.028",
-            title: "Voltgeist v0.028 - Console Parity Release",
-            page_url: "https://github.com/AmjadAAYD/Voltgeist/releases/latest",
+            tag: "v0.030",
+            version: "0.030",
+            title: "Voltgeist V0.030 - Windows & Linux Preview",
+            page_url: "https://github.com/AmjadAAYD/voltgeist/releases/latest",
             changelog:
-              "### What's New in v0.028\n- In-app GitHub release download with SHA-256 verification and atomic swap.\n- Full X20 Pro M1-M6 macro paddle contour highlights and PC Mode loop engine.\n- Rebuilt Dual Optical LED Strip RGB visualizer and 3D Kinetic Acoustic Orb.\n- Strict Eco Mode lock curtains across Vibration, RGB, and Front Color Display.",
-            exe_name: "Voltgeist-V0.029-windows-x64.exe",
-            exe_url: "https://github.com/AmjadAAYD/Voltgeist/releases/latest",
-            exe_size: 28_450_000,
+              "### What's New in V0.030\n- Native Wayland and X11 bindings, gamepad isolation and rumble forwarding.\n- Gamescope fullscreen and Steam Deck guidance.\n- Per-player hardware checks for all six models from 8BitDo.",
+            exe_name: "Voltgeist-V0.030-x64.exe",
+            exe_url: "https://github.com/AmjadAAYD/voltgeist/releases/latest",
+            exe_size: 24_200_000,
             sums_url: null,
             published_at: new Date().toISOString(),
           },
-          checked_url: "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30",
-          status_message: "Update v0.028 available from GitHub.",
+          checked_url: "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30",
+          status_message: "Update V0.030 available from GitHub.",
           can_self_install: true,
         });
       }
@@ -479,7 +516,7 @@ export function App() {
     let active = true;
     let inFlight = false;
     const pollSlots = async () => {
-      if (inFlight || (typeof document !== "undefined" && document.hidden)) return;
+      if (inFlight || document.hidden) return;
       inFlight = true;
       try {
         const next = await backend.refreshLiveHardwareSlots();
@@ -516,14 +553,16 @@ export function App() {
         inFlight = false;
       }
     };
-    const bootTimer = window.setTimeout(() => void pollSlots(), 5200);
-    const interval = window.setInterval(() => void pollSlots(), 7000);
+    const bootTimer = window.setTimeout(() => void pollSlots(), 3950);
+    window.addEventListener("gamepadconnected", pollSlots);
+    const interval = window.setInterval(() => void pollSlots(), 12000);
     const onVis = () => {
       if (!document.hidden) void pollSlots();
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
       active = false;
+      window.removeEventListener("gamepadconnected", pollSlots);
       window.clearTimeout(bootTimer);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVis);
@@ -551,25 +590,33 @@ export function App() {
     studioConfig.rapidTriggerMm,
     studioConfig.invertY,
     studioConfig.swapSticks,
+    appState?.active_slot,
+    appState?.slots.map(s => s.eco_mode).join(","),
   ]);
 
   useEffect(() => {
+    document.documentElement.dataset.offline=String(offlineMode);
     setOfflineArtworkMode(offlineMode);
   }, [offlineMode]);
 
-  // First-launch / 2-day Handle Claim Popup when the user has not claimed a handle yet
+  useEffect(()=>{
+    if(welcome.open && appState && !inTrayPopover && !showIntro && wakeStage==="done") welcome.markShown();
+  },[welcome.open,!!appState,inTrayPopover,showIntro,wakeStage]);
+
+  // Claim remains available from the dashboard. Never repeat the setup invitation.
   useEffect(() => {
-    if (handlePromptCheckedRef.current) return;
+    if (handlePromptCheckedRef.current || welcome.open === null) return;
+    if (welcome.open) { handlePromptCheckedRef.current = true; return; }
     if (!identityHydrated || !appState || inTrayPopover) return;
     if (showIntro || wakeStage !== "done") return;
     handlePromptCheckedRef.current = true;
     const params = new URLSearchParams(window.location.search);
     const forceTest = params.get("testHandlePrompt") === "1";
-    if (!forceTest && localIdentity?.handle) return;
+    if (!forceTest || localIdentity?.handle) return;
     if (shouldShowHandleClaimPrompt()) {
       setShowHandleClaimPrompt(true);
     }
-  }, [identityHydrated, appState, inTrayPopover, showIntro, wakeStage, localIdentity?.handle]);
+  }, [welcome.open, identityHydrated, appState, inTrayPopover, showIntro, wakeStage, localIdentity?.handle]);
 
   // Console Boot Preloader: as soon as appState.games arrives at launch (while the 4.3s Wake Intro
   // plays), resolve official update art and pre-decode all visible dashboard wallpapers & logos so
@@ -579,17 +626,18 @@ export function App() {
     const list = appState?.games;
     if (!list || list.length === 0) return;
     const sig = list
-      .slice(0, 12)
       .map((g) => `${g.id}:${g.hero_data_uri ? 1 : 0}:${g.cover_data_uri ? 1 : 0}`)
       .join("|");
     if (sig === preloadedGamesSigRef.current) return;
     preloadedGamesSigRef.current = sig;
-    void bootPreloadDashboardMedia(list, 12);
-  }, [appState?.games]);
+    if(showIntro){preloadedGamesSigRef.current="";return}
+    const timer=setTimeout(()=>void bootPreloadDashboardMedia(list, 4),500);
+    return ()=>{clearTimeout(timer);preloadedGamesSigRef.current=""};
+  }, [appState?.games,showIntro]);
 
-  // Silent startup GitHub release check against AmjadAAYD/Voltgeist
+  // Silent startup GitHub release check against AmjadAAYD/voltgeist
   useEffect(() => {
-    if (!autoUpdate || offlineMode) return;
+    if (!autoUpdate || offlineMode || inTrayPopover || showIntro) return;
     if (
       typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("mockUpdate") === "1"
@@ -597,21 +645,36 @@ export function App() {
       return;
     }
     let active = true;
-    const timer = window.setTimeout(() => {
+    try{
+      if(localStorage.getItem("voltgeist.expected.version")==="0.029")localStorage.removeItem("voltgeist.expected.version");
+    }catch{}
+    let last=0;
+    const check=()=>{
+      if(document.hidden || Date.now()-last<30*60_000)return;
+      last=Date.now();
       void backend
         .checkForGitHubUpdates()
         .then((res) => {
-          if (active && res.available) {
+          if (active && (res.available||res.status_message.includes("newest version"))) {
             setUpdateInfo(res);
+            if (res.available && promptedVersion.current !== res.available.version) {
+              promptedVersion.current = res.available.version;
+              setShowUpdateModal(true);
+            }
           }
         })
         .catch(() => {});
-    }, 6500);
+    };
+    const timer=setTimeout(check,6500);
+    const interval=setInterval(check,30*60_000);
+    window.addEventListener("focus",check);
     return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus",check);
       active = false;
       window.clearTimeout(timer);
     };
-  }, [autoUpdate, offlineMode]);
+  }, [autoUpdate, offlineMode, inTrayPopover, showIntro]);
 
   // Keep local signed-in user marked online in Community Workshop while app is running online
   useEffect(() => {
@@ -629,9 +692,26 @@ export function App() {
 
   const activeSlot =
     appState?.slots.find((s) => s.slot_index === appState.active_slot) ??
-    appState?.slots[0] ??
+    appState?.slots.find(s=>s.connected) ??
     null;
 
+  const profileNotice=useGameProfiles(activeSlot,currentlyPlaying?.matched_game_title??null,studioConfig);
+  const charge = useRef(new Map<string,number>());
+  useEffect(()=>{
+    if(!isTauriRuntime())return;
+    for(const slot of appState?.slots ?? []){
+      const key = slot.slot_index+":"+slot.model_id;
+      const level = slot.battery_pct;
+      if(!slot.connected||level==null) continue;
+      const previous = charge.current.get(key);
+      charge.current.set(key,level);
+      if(localStorage.getItem("voltgeist.battery")==="off") continue;
+      const low = [20,10].some(threshold=>(previous??101)>threshold && level<=threshold);
+      if((low&&!/charging/i.test(slot.battery_label))||(level===100&&previous!==undefined&&previous<100)){
+        void invoke("battery_alert",{slot:slot.slot_index,level}).catch(console.warn);
+      }
+    }
+  },[appState?.slots]);
   // Live 4-motor WebView2 trigger-rumble bridge whenever Audio Haptics is running
   // (drives independent LT/RT trigger motors over BT/Impulse Triggers without XInput clobbering them)
   useEffect(() => {
@@ -671,18 +751,19 @@ export function App() {
           releaseOwner();
           return;
         }
-        const ok = await playTriggerRumbleFrame(
+        if (!ownsTriggerRumble) {
+          ownsTriggerRumble = true;
+          await backend.setWasapiTriggerRumbleOwner(true).catch(() => {});
+        }
+        const ok = fireTriggerRumbleFrame(
           slotIndex,
           a.left_grip_out,
           a.right_grip_out,
           a.left_trig_out,
           a.right_trig_out,
-          65
+          160
         );
-        if (ok && !ownsTriggerRumble) {
-          ownsTriggerRumble = true;
-          await backend.setWasapiTriggerRumbleOwner(true).catch(() => {});
-        } else if (!ok) {
+        if (!ok) {
           releaseOwner();
         }
       } catch {
@@ -692,7 +773,7 @@ export function App() {
       }
     };
 
-    const interval = window.setInterval(() => void tick(), 32);
+    const interval = window.setInterval(() => void tick(), 50);
     const onBlur = () => releaseOwner();
     window.addEventListener("blur", onBlur);
     document.addEventListener("visibilitychange", onBlur);
@@ -706,74 +787,39 @@ export function App() {
     };
   }, [studioConfig.vibration.universalHaptics, activeSlot?.slot_index, activeSlot?.eco_mode]);
 
-  // Auto-enable full PC Mode ONLY when a physical PC-Mode-only controller (Dune, X15, X05 Pro, Generic XInput)
-  // is genuinely connected (never on offline assignment or cold app boot, preventing phantom USB chimes).
+  // Load the selected model before starting any virtual output. Never save a
+  // transient connection toggle or a different model's profile to the shared legacy file.
+  const previousPlayer = useRef("");
   useEffect(() => {
-    if (!activeSlot || !activeSlot.connected) {
+    const key = activeSlot ? [activeSlot.slot_index, activeSlot.model_id].join("/") : "";
+    const changed = previousPlayer.current !== key;
+    previousPlayer.current = key;
+    if (changed) {
+      lastAutoPcSlotKeyRef.current = null;
+      if (activeSlot) {
+        const cfg = stripTransientPcModes(loadModelConfig(activeSlot.model_id, legacyConfig.current));
+        setSavedConfigBaseline(cfg);
+        setStudioConfig(cfg);
+        setApplyFeedback(null);
+      }
+    }
+    if (!activeSlot?.connected) {
       lastAutoPcSlotKeyRef.current = null;
       if (pcRuntimeActiveRef.current) {
         pcRuntimeActiveRef.current = false;
-        setStudioConfig((prev) => {
-          if (!prev.pcMode.enabled && !prev.mouseMode.enabled) return prev;
-          return {
-            ...prev,
-            pcMode: { ...prev.pcMode, enabled: false },
-            mouseMode: { ...prev.mouseMode, enabled: false },
-          };
-        });
+        setStudioConfig(stripTransientPcModes);
         void backend.stopPcModeRuntime().catch(() => {});
       }
       return;
     }
-    const slotKey = `${activeSlot.slot_index}:${activeSlot.model_id}:connected`;
-    if (lastAutoPcSlotKeyRef.current === slotKey) return;
-    lastAutoPcSlotKeyRef.current = slotKey;
-    if (!activeSlot.native_supported) {
-      setStudioConfig((prev) => {
-        if (prev.pcMode.enabled) return prev;
-        const next: StudioConfigState = {
-          ...prev,
-          pcMode: { ...prev.pcMode, enabled: true },
-          dirtyCount: 0,
-        };
-        setSavedConfigBaseline(next);
-        const serialized = JSON.stringify(next);
-        if (typeof window !== "undefined") {
-          window.localStorage.setItem(CONFIG_STORAGE_KEY, serialized);
-        }
-        void backend.saveLocalStudioConfig(serialized).catch(() => {});
-        void backend.configurePcMode(buildPcModeConfigPayload(next)).catch(() => {});
-        return next;
-      });
-      setApplyFeedback(
-        `PC Mode enabled for connected ${activeSlot.display_name} (curves, remaps, macros & haptics live).`
-      );
+    if (lastAutoPcSlotKeyRef.current === key) return;
+    lastAutoPcSlotKeyRef.current = key;
+    if (!activeSlot.native_supported && activeSlot.model_id !== "x01") {
+      setStudioConfig(prev => ({ ...prev, pcMode: { ...prev.pcMode, enabled: true } }));
+      setSavedConfigBaseline(prev => ({ ...prev, pcMode: { ...prev.pcMode, enabled: true } }));
+      setApplyFeedback("PC Mode requested for " + activeSlot.display_name + ". Check output in PC Mode.");
     }
-  }, [
-    activeSlot?.slot_index,
-    activeSlot?.model_id,
-    activeSlot?.connected,
-    activeSlot?.native_supported,
-    activeSlot?.display_name,
-  ]);
-
-  // Strictly isolate StudioConfigState between EasySMX and each GameSir model:
-  // switching between EasySMX and GameSir (or between GameSir models) swaps to that model's
-  // own isolated storage key so GameSir edits NEVER touch or apply to EasySMX!
-  const lastIsolatedModelRef = useRef<string | null>(null);
-  useEffect(() => {
-    const modelId = activeSlot?.model_id ?? null;
-    if (!modelId || lastIsolatedModelRef.current === modelId) return;
-    lastIsolatedModelRef.current = modelId;
-    const loaded = stripTransientPcModes(
-      isGameSirModel(modelId)
-        ? loadGameSirStudioConfig(modelId)
-        : loadStudioConfig()
-    );
-    const clean: StudioConfigState = { ...loaded, dirtyCount: 0 };
-    setSavedConfigBaseline(clean);
-    setStudioConfig(clean);
-  }, [activeSlot?.model_id]);
+  }, [activeSlot?.slot_index, activeSlot?.model_id, activeSlot?.connected, activeSlot?.native_supported]);
 
   // Guard Apex studio tabs so unsupported RGB/Screen tabs never remain active after switching controllers
   useEffect(() => {
@@ -795,6 +841,9 @@ export function App() {
     }
     const isX10Krly = activeSlot.model_id === "x10";
     const isKeyLinkerModel =
+      activeSlot.model_id !== "x01" &&
+      activeSlot.model_id !== "d10" &&
+      !activeSlot.model_id.startsWith("eightbitdo_") &&
       !isGameSirModel(activeSlot.model_id) &&
       (activeSlot.has_rgb ||
         activeSlot.model_id === "x20_pro" ||
@@ -873,29 +922,52 @@ export function App() {
             });
           }
           if (syncRgb && activeSlot.has_rgb && !activeSlot.eco_mode) {
-            const modeMap: Record<string, RgbHardwareMode> = {
-              Off: "Off",
-              Rainbow: "Rainbow",
-              Solid: "Solid",
-              Breathe: "Breathe",
-              Cycle: "Cycle",
-            };
-            const mappedMode = modeMap[live.mode_label] ?? "Solid";
-            setStudioConfig((prev) => {
-              const next: StudioConfigState = {
-                ...prev,
-                rgb: {
-                  ...prev.rgb,
-                  colorHex: live.hex,
-                  brightness: live.brightness_pct,
-                  mode: mappedMode,
-                  effect: "none",
-                },
+            const currentRgb = studioConfigRef.current.rgb;
+            if (currentRgb.effect !== "none" && currentRgb.mode !== "Off") {
+              void backend
+                .bleStartRgbEffect(
+                  {
+                    effect: currentRgb.effect,
+                    color_hex: currentRgb.colorHex,
+                    palette: currentRgb.palette,
+                    brightness: currentRgb.brightness,
+                    speed: currentRgb.speed,
+                    write_cap_hz: currentRgb.writeCap,
+                    idle_timeout_sec: currentRgb.idleTimeoutSec,
+                    audio_style: currentRgb.audioStyle,
+                    audio_sensitivity: currentRgb.audioSensitivity,
+                    beat_flash_boost: currentRgb.beatFlashBoost,
+                  }
+                )
+                .catch(() => {});
+            } else {
+              const modeMap: Record<string, RgbHardwareMode> = {
+                Off: "Off",
+                Rainbow: "Rainbow",
+                Solid: "Solid",
+                Breathe: "Breathe",
+                Cycle: "Cycle",
               };
-              setSavedConfigBaseline(next);
-              return next;
-            });
-            setApplyFeedback(live.summary);
+              const mappedMode = modeMap[live.mode_label] ?? "Solid";
+              setStudioConfig((prev) => {
+                if (prev.rgb.effect !== "none" && prev.rgb.mode !== "Off") {
+                  return prev;
+                }
+                const next: StudioConfigState = {
+                  ...prev,
+                  rgb: {
+                    ...prev.rgb,
+                    colorHex: live.hex,
+                    brightness: live.brightness_pct,
+                    mode: mappedMode,
+                    effect: "none",
+                  },
+                };
+                setSavedConfigBaseline(next);
+                return next;
+              });
+              setApplyFeedback(live.summary);
+            }
           }
         })
         .catch(() => {
@@ -903,10 +975,10 @@ export function App() {
         });
     };
 
-    const initialSyncRgb = !autoRgbReadDoneRef.current;
-    if (initialSyncRgb) autoRgbReadDoneRef.current = true;
-    const bootTimer = window.setTimeout(() => syncLiveBle(initialSyncRgb), 5400);
-    const pollTimer = window.setInterval(() => syncLiveBle(false), 60_000);
+    const initialSyncRgb = true;
+    
+    const bootTimer = window.setTimeout(() => { autoRgbReadDoneRef.current = true; void syncLiveBle(initialSyncRgb) }, 4200);
+    const pollTimer = window.setInterval(() => syncLiveBle(!autoRgbReadDoneRef.current), 60_000);
     return () => {
       cancelled = true;
       window.clearTimeout(bootTimer);
@@ -919,6 +991,7 @@ export function App() {
     .join("|");
 
   // Keep Windows System Tray (connection dimming, live battery bar, rich tooltip),
+  const taskbarPercent = useTaskbarPercent();
   // ITaskbarList3 progress/low-battery overlay, and Discord Rich Presence continuously synced.
   useEffect(() => {
     if (!appState) return;
@@ -931,12 +1004,10 @@ export function App() {
     const charging = connected && Boolean(activeSlot?.battery_label?.toLowerCase().includes("charg"));
     const rgbEnabled = studioConfig.rgb.mode !== "Off" && !activeSlot?.eco_mode;
 
-    const extraControllers = (appState?.slots ?? [])
-      .filter((s) => s.slot_index !== activeSlot?.slot_index && s.connected)
-      .map((s) => s.display_name);
 
     void backend
       .updateTrayAndTaskbar({
+        tab_percent: taskbarPercent,
         controller_name: controllerName || "Voltgeist Controller",
         connected,
         transport,
@@ -949,6 +1020,19 @@ export function App() {
       })
       .catch(() => {});
 
+  }, [Boolean(appState),activeSlot?.display_name,activeSlot?.connected,activeSlot?.connection,
+    activeSlot?.battery_pct,activeSlot?.battery_label,activeSlot?.eco_mode,studioConfig.activeEdgeSlot,
+    studioConfig.edgeSlotNames,studioConfig.rgb.mode,taskbarPercent]);
+
+  useEffect(() => {
+    if (!appState) return;
+    const profileSlot = studioConfig.activeEdgeSlot;
+    const profileName = studioConfig.edgeSlotNames[profileSlot] || "Default";
+    const connected = Boolean(activeSlot?.connected);
+    const controllerName = activeSlot?.display_name ?? "";
+    const transport = formatTrayTransport(activeSlot);
+    const batteryPct = connected ? (activeSlot?.battery_pct ?? null) : null;
+    const extraControllers = (appState.slots ?? []).filter(s=>s.slot_index!==activeSlot?.slot_index && s.connected).map(s=>s.display_name);
     void backend
       .updateDiscordPresence({
         enabled: discordEnabled && !offlineMode,
@@ -1087,16 +1171,11 @@ export function App() {
     const cleanSnapshot: StudioConfigState = { ...nextCfg, dirtyCount: 0 };
     setSavedConfigBaseline(cleanSnapshot);
     setStudioConfig(cleanSnapshot);
-    if (activeSlot && isGameSirModel(activeSlot.model_id)) {
-      saveGameSirStudioConfig(activeSlot.model_id, cleanSnapshot);
-    } else {
-      const serialized = JSON.stringify(cleanSnapshot);
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(CONFIG_STORAGE_KEY, serialized);
-      }
-      void backend.saveLocalStudioConfig(serialized).catch(() => {});
+    if (activeSlot && !saveModelConfig(activeSlot.model_id, cleanSnapshot)) {
+      setApplyFeedback("Unable to save this profile. Check available storage.");
+      return;
     }
-    if (activeSlot?.connected) {
+    if (activeSlot?.connected && activeSlot.native_supported && !isGameSirModel(activeSlot.model_id)) {
       void backend
         .applyStudioConfig(activeSlot.slot_index, buildStudioApplyPayload(cleanSnapshot))
         .catch(() => {});
@@ -1114,11 +1193,7 @@ export function App() {
     };
     setSavedConfigBaseline(nextCfg);
     setStudioConfig(nextCfg);
-    const serialized = JSON.stringify(nextCfg);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(CONFIG_STORAGE_KEY, serialized);
-    }
-    void backend.saveLocalStudioConfig(serialized).catch(() => {});
+    saveModelConfig(activeSlot.model_id, nextCfg);
     void backend
       .bleApplyLightingFast(nextCfg.rgb.colorHex, nextMode, nextCfg.rgb.brightness)
       .catch(() => {});
@@ -1249,7 +1324,7 @@ export function App() {
   useEffect(() => {
     let alive = true;
     const poll = () => {
-      if (!alive || (typeof document !== "undefined" && document.hidden)) return;
+      if (!alive) return;
       void backend
         .detectForegroundGame()
         .then((match) => {
@@ -1258,7 +1333,7 @@ export function App() {
           setCurrentlyPlaying((prev) => {
             const prevTitle = prev?.matched_game_title ?? null;
             const nextTitle = next?.matched_game_title ?? null;
-            if (prevTitle === nextTitle) return prev;
+            if (prevTitle === nextTitle && prev?.window_title === next?.window_title && prev?.recommended_profile === next?.recommended_profile) return prev;
             return next;
           });
         })
@@ -1280,7 +1355,7 @@ export function App() {
     playCue("button");
     setCheckingUpdates(true);
     try {
-      const res = await backend.checkForGitHubUpdates();
+      const res = offlineMode ? await Promise.resolve({current_version:"0.029",available:null,can_self_install:false,checked_url:"",status_message:"Go online to check GitHub for updates."}) : await backend.checkForGitHubUpdates();
       setUpdateInfo(res);
       setShowUpdateModal(true);
     } finally {
@@ -1297,18 +1372,30 @@ export function App() {
         ...updated,
         dirtyCount: countStudioConfigDiffs(updated, savedConfigBaseline),
       };
-      if (activeSlot && isGameSirModel(activeSlot.model_id)) {
-        saveGameSirStudioConfig(activeSlot.model_id, next);
+      if (activeSlot && (isGameSirModel(activeSlot.model_id) || activeSlot.model_id === "x01")) {
+        saveModelConfig(activeSlot.model_id, next);
       }
       return next;
     });
   };
 
+  const applyGeneration=useRef(0);
+  useEffect(()=>{applyGeneration.current++},[activeSlot?.model_id,activeSlot?.slot_index]);
   const handleApplyConfig = () => {
+    const request=++applyGeneration.current;
+    const result=(sent:boolean,message:string)=>{
+      if(request!==applyGeneration.current)return;
+      setApplyFeedback((sent?"":"Saved locally · Retry device sync · ")+message)
+    };
+    const failed=(err:unknown)=>result(false,err instanceof Error?err.message:String(err));
     playCue("enter");
     const targetSlot = activeSlot?.slot_index ?? 1;
     const payload = buildStudioApplyPayload(studioConfig);
     const cleanSnapshot: StudioConfigState = { ...studioConfig, dirtyCount: 0 };
+    if (!activeSlot || !saveModelConfig(activeSlot.model_id, cleanSnapshot)) {
+      setApplyFeedback(activeSlot ? "Unable to save this profile. Check available storage." : "Select a controller first.");
+      return;
+    }
     setSavedConfigBaseline(cleanSnapshot);
     setStudioConfig(cleanSnapshot);
     if (cleanSnapshot.pcMode.enabled) {
@@ -1323,9 +1410,18 @@ export function App() {
         )
         .catch(() => {});
     }
-    if (activeSlot && isGameSirModel(activeSlot.model_id)) {
-      // Strictly isolated: save ONLY to this GameSir model's storage and flash via model-accurate register compiler!
-      saveGameSirStudioConfig(activeSlot.model_id, cleanSnapshot);
+    if (activeSlot?.model_id === "x01") {
+
+      setApplyFeedback("X01 profile saved on this PC. Use the wired reader and PC Mode for virtual output.");
+      return;
+    }
+    if (activeSlot.model_id.startsWith("eightbitdo_") || !activeSlot.connected) {
+      setApplyFeedback(activeSlot.display_name + " profile saved on this PC. " +
+        (!activeSlot.connected ? "Controller offline." : "Use PC Mode for virtual output."));
+      return;
+    }
+    setApplyFeedback("Saved locally · Sending to controller…");
+    if (isGameSirModel(activeSlot.model_id)) {
       const gsWs = loadGameSirWorkspace(activeSlot.model_id);
       const fullPayload = buildGameSirFullApplyPayload(
         activeSlot.model_id,
@@ -1335,23 +1431,38 @@ export function App() {
       );
       void backend
         .gamesirApplyFullConfig(fullPayload)
-        .then((rep) => setApplyFeedback(rep.summary))
-        .catch((err) =>
-          setApplyFeedback(err instanceof Error ? err.message : String(err))
-        );
+        .then(rep=>result(rep.hardware_written,rep.summary)).catch(failed);
       return;
     }
-    const serialized = JSON.stringify(cleanSnapshot);
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(CONFIG_STORAGE_KEY, serialized);
-    }
-    void backend.saveLocalStudioConfig(serialized).catch(() => {});
     void backend
       .applyStudioConfig(targetSlot, payload)
-      .then((rep) => setApplyFeedback(rep.summary))
-      .catch((err) =>
-        setApplyFeedback(err instanceof Error ? err.message : String(err))
-      );
+      .then((rep) => {
+        result(rep.write_unlocked && rep.packet_count > 0, rep.summary);
+        if (
+          activeSlot.has_rgb &&
+          !activeSlot.eco_mode &&
+          cleanSnapshot.rgb.effect !== "none" &&
+          cleanSnapshot.rgb.mode !== "Off"
+        ) {
+          void backend
+            .bleStartRgbEffect(
+              {
+                effect: cleanSnapshot.rgb.effect,
+                color_hex: cleanSnapshot.rgb.colorHex,
+                palette: cleanSnapshot.rgb.palette,
+                brightness: cleanSnapshot.rgb.brightness,
+                speed: cleanSnapshot.rgb.speed,
+                write_cap_hz: cleanSnapshot.rgb.writeCap,
+                idle_timeout_sec: cleanSnapshot.rgb.idleTimeoutSec,
+                audio_style: cleanSnapshot.rgb.audioStyle,
+                audio_sensitivity: cleanSnapshot.rgb.audioSensitivity,
+                beat_flash_boost: cleanSnapshot.rgb.beatFlashBoost,
+              }
+            )
+            .catch(() => {});
+        }
+      })
+      .catch(failed);
   };
 
   const handleSelectTheme = (next: AppTheme) => {
@@ -1371,12 +1482,16 @@ export function App() {
     const next = !muted;
     setAudioMuted(next);
     setMuted(next);
+    if (!next) {
+      playCue("enter");
+    }
   };
 
   const handleSelectLanguage = (code: AppLang) => {
     const idx = LANGUAGES.indexOf(code);
     if (idx < 0) return;
     playCue("nav");
+    applyLocale(code);
     setLanguageIdx(idx);
     if (typeof window !== "undefined") {
       window.localStorage.setItem(LANG_STORAGE_KEY, code);
@@ -1385,6 +1500,7 @@ export function App() {
 
   const handleCycleLanguage = () => {
     playCue("nav");
+    applyLocale(LANGUAGES[(languageIdx+1)%LANGUAGES.length]);
     setLanguageIdx((i) => {
       const next = (i + 1) % LANGUAGES.length;
       if (typeof window !== "undefined") {
@@ -1422,37 +1538,27 @@ export function App() {
     slotIndex: number,
     modelId: ControllerModelId,
     connection: ConnectionMode,
-    enterStudio = false
+    enterStudio = false,
+    finishId?: string
   ) => {
     playCue("enter");
-    const next = await backend.addControllerToSlot(
+    let next = await backend.addControllerToSlot(
       slotIndex,
       modelId,
       null,
       connection
     );
+    if (finishId && next.slots.find(s=>s.slot_index===slotIndex)?.finish_id!==finishId) {
+      next=await backend.setSlotFinish(slotIndex,finishId);
+    }
     setAppState(next);
     setFocusedPlayer(slotIndex);
     setPickerSlot(null);
     const assigned = next.slots.find((s) => s.slot_index === slotIndex);
-    if (assigned && assigned.connected && !assigned.native_supported) {
-      lastAutoPcSlotKeyRef.current = `${assigned.slot_index}:${assigned.model_id}:connected`;
-      const nextCfg: StudioConfigState = {
-        ...studioConfig,
-        pcMode: { ...studioConfig.pcMode, enabled: true },
-        dirtyCount: 0,
-      };
-      setSavedConfigBaseline(nextCfg);
-      setStudioConfig(nextCfg);
-      const serialized = JSON.stringify(nextCfg);
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(CONFIG_STORAGE_KEY, serialized);
-      }
-      void backend.saveLocalStudioConfig(serialized).catch(() => {});
-      void backend.configurePcMode(buildPcModeConfigPayload(nextCfg)).catch(() => {});
-      setApplyFeedback(
-        `PC Mode enabled for connected ${assigned.display_name} (full PC Mode remap, curves, macros & haptics).`
-      );
+    if (assigned?.model_id === "x01") {
+      setApplyFeedback("X01 assigned. Choose its wired input in Studio.");
+    } else if (assigned && assigned.connected && !assigned.native_supported) {
+      setApplyFeedback(assigned.display_name + " selected.");
     } else if (assigned && !assigned.connected && !assigned.native_supported) {
       setApplyFeedback(
         `${assigned.display_name} assigned offline. Connect your controller to auto-enable PC Mode.`
@@ -1534,11 +1640,6 @@ export function App() {
     setAppState(await backend.addCustomFolder(folderPath));
   };
 
-  const handleRollDaily = async () => {
-    playCue("button");
-    setAppState(await backend.rollDailyGame());
-  };
-
   const handleFuzzyAddGame = async (query: string) => {
     playCue("enter");
     setAppState(await backend.matchAndAddGame(query));
@@ -1560,8 +1661,8 @@ export function App() {
   };
 
   useConsoleNav({
-    disabled: false,
-    gamepadDisabled: focusMode.active,
+    disabled: learning || Boolean(welcome.open),
+    gamepadDisabled: learning || focusMode.active || Boolean(welcome.open),
     onToggleFullscreen: () => {
       void backend.windowToggleFullscreen();
     },
@@ -1792,6 +1893,7 @@ export function App() {
 
   const handleReplayIntro = () => {
     playCue("enter");
+    window.dispatchEvent(new Event("voltgeist-preview-intro"));
     setWakeStage("waking");
     setShowIntro(true);
   };
@@ -1896,10 +1998,11 @@ export function App() {
     <div
       className={theme === "ps5" ? "ps5-stage" : "console-stage"}
       data-wake-phase={wakeStage}
-      style={!appState ? { backgroundColor: "#030712" } : undefined}
+      style={!appState ? { backgroundColor: "#101722" } : undefined}
     >
+      <LiveController slot={activeSlot} config={studioConfig}/>
       {!appState ? null : theme === "ps5" ? (
-        <PS5ThemeShell
+        <PS5ThemeShell dashboardSelected={!!activeSlot&&(activeSlot.connected||focusedPlayer===activeSlot.slot_index)}
           section={ps5Section}
           onSelectSection={(sec) => {
             playCue("nav");
@@ -1925,7 +2028,6 @@ export function App() {
           onToggleMuted={handleToggleMuted}
           games={appState.games}
           currentlyPlaying={currentlyPlaying}
-          dailyPick={appState.daily_pick}
           presets={presets}
           studioConfig={studioConfig}
           onUpdateConfig={handleUpdateConfig}
@@ -1947,7 +2049,6 @@ export function App() {
           onRescanGames={() => void handleRescanGames()}
           onAddGameExe={handleAddGameExe}
           onAddGameFolder={handleAddGameFolder}
-          onRollDaily={() => void handleRollDaily()}
           onFuzzyAddGame={handleFuzzyAddGame}
           onSelectTheme={handleSelectTheme}
           autoUpdate={autoUpdate}
@@ -1957,6 +2058,7 @@ export function App() {
           checkingUpdates={checkingUpdates}
           onOpenUpdateModal={() => {
             playCue("enter");
+            if(!updateInfo?.available){void handleCheckUpdatesNow();return}
             setShowUpdateModal(true);
           }}
           onCheckUpdatesNow={() => void handleCheckUpdatesNow()}
@@ -1967,11 +2069,8 @@ export function App() {
           onToggleIntroAtLaunch={handleToggleIntroAtLaunch}
           onToggleOfflineMode={() => {
             playCue("button");
-            setOfflineMode((v) => {
-              const next = !v;
-              void backend.communitySyncOnline(!next).catch(() => {});
-              return next;
-            });
+            void backend.communitySyncOnline(offlineMode).catch(console.warn);
+            setOfflineMode(!offlineMode);
           }}
           language={currentLang}
           onCycleLanguage={handleCycleLanguage}
@@ -2014,7 +2113,8 @@ export function App() {
           onToggleIntroAtLaunch={handleToggleIntroAtLaunch}
           onToggleOfflineMode={() => {
             playCue("button");
-            setOfflineMode((v) => !v);
+            void backend.communitySyncOnline(offlineMode).catch(console.warn);
+            setOfflineMode(!offlineMode);
           }}
           onOpenStudioTab={(tab) => {
             if (!activeSlot) {
@@ -2065,7 +2165,6 @@ export function App() {
           clock={clock}
           games={appState.games}
           currentlyPlaying={currentlyPlaying}
-          dailyPick={appState.daily_pick}
           presets={presets}
           studioConfig={studioConfig}
           updateInfo={updateInfo}
@@ -2097,7 +2196,6 @@ export function App() {
           onRescanGames={() => void handleRescanGames()}
           onAddGameExe={handleAddGameExe}
           onAddGameFolder={handleAddGameFolder}
-          onRollDaily={() => void handleRollDaily()}
           onFuzzyAddGame={handleFuzzyAddGame}
           onOpenTools={() => {
             playCue("enter");
@@ -2113,8 +2211,8 @@ export function App() {
               slotIndex={pickerSlot}
               catalog={catalog}
               language={currentLang}
-              onAssign={(idx, modelId, conn, enterStudio) =>
-                void handleAssignSlot(idx, modelId, conn, enterStudio)
+              onAssign={(idx, modelId, conn, enterStudio, finishId) =>
+                void handleAssignSlot(idx, modelId, conn, enterStudio,finishId).catch(e=>setApplyFeedback(String(e)))
               }
               onClose={() => {
                 playCue("back");
@@ -2151,7 +2249,7 @@ export function App() {
       <ConsoleContextMenu variant={theme} items={contextMenuItems} />
 
       <AnimatePresence>
-        {showIntro && (
+        {showIntro && appState && (
           <IntroOverlay
             muted={muted}
             onToggleMuted={handleToggleMuted}
@@ -2178,8 +2276,24 @@ export function App() {
         )}
       </AnimatePresence>
 
+      {learning&&appState&&<PlayLearn slot={activeSlot} cfg={studioConfig} games={appState.games} member={!!localIdentity?.handle} change={handleUpdateConfig} close={()=>learn(false)}/>}
       <AnimatePresence>
-        {showHandleClaimPrompt && (
+        {profileNotice&&<div role="status" className="vg-profile-toast">{profileNotice}</div>}
+        {welcome.open && !showIntro && wakeStage === "done" && appState && (
+          <Welcome lang={currentLang} change={handleSelectLanguage}
+            hasController={!!activeSlot} finish={welcome.finish}
+            identity={localIdentity} hydrated={identityHydrated} onClaim={handleIdentityChange}
+            classic={theme==="v027"}
+            navigate={section => {
+              setPs5Section(section);
+              if(theme==="v027"){
+                setMode(section==="controllers"?"zone":"studio");
+                setStudioTab(section==="community"?"community":section==="studio"?"buttons":"dashboard");
+              }
+            }}
+          />
+        )}
+        {showHandleClaimPrompt && !welcome.open && (
           <HandleClaimPromptModal
             language={currentLang}
             onClaimed={(profile) => {
@@ -2200,9 +2314,12 @@ export function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {showUpdateModal && updateInfo?.available && (
+        {showUpdateModal && updateInfo && (
           <UpdateFlowModal
+            canInstall={updateInfo.can_self_install && !new URLSearchParams(location.search).has("mockUpdate")}
             release={updateInfo.available}
+            message={updateInfo.status_message}
+            offline={offlineMode}
             currentVersion={updateInfo.current_version}
             variant={theme}
             onClose={() => {

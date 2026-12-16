@@ -181,6 +181,31 @@ export function PhysicalControllerOverlay({
   maxHeight = 290,
 }: PhysicalControllerOverlayProps) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  if (modelId==="x01") {
+    const keys: [string,number,number,number][] = view==="front" ? [
+      ["A",399,239,34],["B",431,207,34],["X",367,207,34],["Y",399,176,34],
+      ["L3",113,202,62],["R3",332,266,62],["View",219,202,25],["Menu",293,202,25],
+      ["D-pad Up",179,241,26],["D-pad Down",179,295,26],["D-pad Left",152,268,26],["D-pad Right",206,268,26],
+      ["LB",115,137,32],["RB",396,137,32]
+    ] : [["RT",110,151,43],["LT",402,151,43]];
+    return <div data-testid="x01-photo-map" style={{position:"relative",width:"100%",maxWidth:maxHeight,aspectRatio:"1",margin:"auto"}}>
+      <img src={imageSrc} alt={"EasySMX X01 "+view} style={{width:"100%",display:"block"}}/>
+      {keys.map(([k,x,y,size])=>{
+        const active=selectedKey===k || hoveredKey===k;
+        return <button type="button" key={k} data-testid={"physical-hotspot-"+k} aria-label={k} title={k}
+          aria-pressed={selectedKey===k} onMouseEnter={()=>setHoveredKey(k)} onMouseLeave={()=>setHoveredKey(null)}
+          onClick={()=>onSelectKey(k)}
+          style={{position:"absolute",left:x/5.12+"%",top:y/5.12+"%",width:size/5.12+"%",aspectRatio:"1",
+            transform:"translate(-50%,-50%)",padding:0,borderRadius:"50%",cursor:"pointer",
+            border:active?"2px solid white":modifiedKeys?.has(k)?"1px solid #7ce2ff":"1px solid transparent",
+            background:active?"#a1e0ff42":"transparent"}}/>;
+      })}
+    </div>;
+  }
+  if (modelId.startsWith("eightbitdo_")) return <div style={{textAlign:"center"}}>
+    <img src={imageSrc} alt="8BitDo" style={{maxHeight,width:"100%",objectFit:"contain"}}/>
+    <div>{allowedKeys?.map(k=><button key={k} className={selectedKey===k?"ps5-chip-active":"ps5-chip"} onClick={()=>onSelectKey(k)}>{k}</button>)}</div>
+  </div>;
   const key = getModelShapeKey(modelId);
   const modelShapes = ALL_SHAPES.models[key] ?? ALL_SHAPES.models.x20;
   const [srcW, srcH] = ALL_SHAPES.sourceSize ?? [1536, 1024];

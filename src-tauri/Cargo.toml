@@ -1,6 +1,6 @@
 [package]
 name = "voltgeist"
-version = "0.28.0"
+version = "0.29.0"
 license = "GPL-3.0-or-later"
 edition = "2021"
 
@@ -21,6 +21,9 @@ voltgeist-pcmode = { path = "../crates/voltgeist-pcmode" }
 voltgeist-haptics = { path = "../crates/voltgeist-haptics" }
 voltgeist-community = { path = "../crates/voltgeist-community" }
 voltgeist-agent = { path = "../crates/voltgeist-agent" }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-notification = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [

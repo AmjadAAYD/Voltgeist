@@ -92,7 +92,7 @@ export function ControllerCheckOverlay({
       for (const usb of hw.usb_links) {
         const up = usb.instance_id.toUpperCase();
         const isDongle = up.includes("2131");
-        const isD10Link = up.includes("2345&PID_E062") || up.includes("D10") || up.includes("2133") || up.includes("3109");
+        const isD10Link = up.includes("2345&PID_E062") || up.includes("D10") || up.includes("2133");
         items.push({
           name: usb.label || (isD10Link ? "EasySMX D10 Receiver / USB" : isDongle ? "EasySMX 2.4 GHz Receiver" : "USB Gamepad"),
           detail: `${isD10Link ? "D10 WinUSB / 2.4 GHz" : isDongle ? "2.4 GHz Wireless receiver" : "USB wired"} · ${usb.detail || usb.instance_id}`,

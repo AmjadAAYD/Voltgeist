@@ -6,9 +6,9 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 pub const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30";
-pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/AmjadAAYD/Voltgeist/releases";
-pub const CURRENT_APP_VERSION: &str = "0.028";
+    "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30";
+pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/AmjadAAYD/voltgeist/releases";
+pub const CURRENT_APP_VERSION: &str = "0.029";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct UpdateRelease {
@@ -219,7 +219,17 @@ pub fn parse_sha256_sums(sums_text: &str, filename: &str) -> Option<String> {
     None
 }
 
-pub fn parse_releases_json(json: &str, current_version: &str) -> Result<Option<UpdateRelease>, String> {
+pub fn parse_releases_json(
+    json: &str,
+    current_version: &str,
+) -> Result<Option<UpdateRelease>, String> {
+    release_for(json, current_version, Platform::Windows)
+}
+fn release_for(
+    json: &str,
+    current_version: &str,
+    platform: Platform,
+) -> Result<Option<UpdateRelease>, String> {
     let root: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("Invalid GitHub releases JSON: {e}"))?;
     let arr = root
@@ -266,7 +276,7 @@ pub fn parse_releases_json(json: &str, current_version: &str) -> Result<Option<U
         };
 
         let mut portable_exe: Option<(String, String, u64)> = None;
-        let mut fallback_exe: Option<(String, String, u64)> = None;
+
         let mut sums_url: Option<String> = None;
 
         for a in assets {
@@ -277,18 +287,15 @@ pub fn parse_releases_json(json: &str, current_version: &str) -> Result<Option<U
                 .unwrap_or_default();
             let size = a.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
             let lower = name.to_ascii_lowercase();
-            if name.eq_ignore_ascii_case("SHA256SUMS.txt") {
-                sums_url = Some(url.to_string());
-            } else if lower.ends_with(".exe") {
-                if !lower.contains("setup") && portable_exe.is_none() {
-                    portable_exe = Some((name.to_string(), url.to_string(), size));
-                } else if fallback_exe.is_none() {
-                    fallback_exe = Some((name.to_string(), url.to_string(), size));
-                }
+            if lower == "sha256sums.txt"
+                || (lower.starts_with("sha256sums-") && lower.ends_with(".txt"))
+            {
+                sums_url = Some(url.to_owned());
+            } else if supports_asset(platform, name) && portable_exe.is_none() {
+                portable_exe = Some((name.to_string(), url.to_string(), size));
             }
         }
-
-        let Some((exe_name, exe_url, exe_size)) = portable_exe.or(fallback_exe) else {
+        let Some((exe_name, exe_url, exe_size)) = portable_exe else {
             continue;
         };
 
@@ -355,6 +362,11 @@ pub fn cleanup_previous_exe_backup() {
 fn curl_get_string(url: &str) -> Result<String, String> {
     let mut cmd = Command::new("curl");
     cmd.args([
+        "-q",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "--fail",
         "--location",
         "--silent",
@@ -384,6 +396,11 @@ fn curl_get_string(url: &str) -> Result<String, String> {
 fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
     let mut cmd = Command::new("curl");
     cmd.args([
+        "-q",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
         "--fail",
         "--location",
         "--silent",
@@ -411,12 +428,16 @@ fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
 }
 
 pub fn check_github_updates(current_version: &str) -> UpdateCheckResult {
-    let can_self_install = std::env::current_exe().is_ok();
+    let path = std::env::current_exe().unwrap_or_default();
+    let can_self_install = !path.as_os_str().is_empty();
     match curl_get_string(GITHUB_RELEASES_API) {
-        Ok(json) => match parse_releases_json(&json, current_version) {
+        Ok(json) => match release_for(&json, current_version, platform_for(&path)) {
             Ok(Some(rel)) => UpdateCheckResult {
                 current_version: current_version.to_string(),
-                status_message: format!("{} is available (you have V{}).", rel.title, current_version),
+                status_message: format!(
+                    "{} is available (you have V{}).",
+                    rel.title, current_version
+                ),
                 available: Some(rel),
                 checked_url: GITHUB_RELEASES_API.to_string(),
                 can_self_install,
@@ -446,112 +467,260 @@ pub fn check_github_updates(current_version: &str) -> UpdateCheckResult {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Platform {
+    Windows,
+    Debian,
+    Linux,
+}
+fn platform_for(path: &Path) -> Platform {
+    if cfg!(windows) {
+        Platform::Windows
+    } else if path == Path::new("/usr/bin/voltgeist") {
+        Platform::Debian
+    } else {
+        Platform::Linux
+    }
+}
+fn supports_asset(platform: Platform, name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    if !(n.starts_with("voltgeist") || n.starts_with("x20ctl"))
+        || n.contains("arm")
+        || n.contains("setup")
+        || n.contains("installer")
+    {
+        return false;
+    }
+    match platform {
+        Platform::Windows => n.ends_with(".exe"),
+        Platform::Debian => n.ends_with("_amd64.deb"),
+        Platform::Linux => n.ends_with("linux-x86_64.tar.gz"),
+    }
+}
+fn trusted_asset(url: &str, tag: &str, name: &str) -> bool {
+    if parse_new_version(tag).is_none()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    {
+        return false;
+    }
+    let url = url.to_ascii_lowercase();
+    ["voltgeist", "x20ctl"].iter().any(|repo| {
+        url == format!("https://github.com/amjadaayd/{repo}/releases/download/{tag}/{name}")
+            .to_ascii_lowercase()
+    })
+}
+static RESTART_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+static INSTALL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+pub fn installed_path() -> Option<&'static Path> {
+    RESTART_PATH.get().map(|p| p.as_path())
+}
+
+fn unpack_linux(archive: &Path, file: &Path) -> Result<(), String> {
+    let target = fs::File::create(file).map_err(|e| e.to_string())?;
+    let status = Command::new("tar")
+        .arg("-xOzf")
+        .arg(archive)
+        .arg("Voltgeist/voltgeist")
+        .stdout(target)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("Could not read the Voltgeist Linux archive.".into());
+    }
+    validate_program(file, Platform::Linux)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+fn validate_program(path: &Path, platform: Platform) -> Result<(), String> {
+    use std::io::Read;
+    let mut header = [0; 4];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut header))
+        .map_err(|e| e.to_string())?;
+    if (platform == Platform::Windows && header.starts_with(b"MZ"))
+        || (platform == Platform::Linux && header == *b"\x7fELF")
+    {
+        Ok(())
+    } else {
+        Err("The release does not contain a compatible application.".into())
+    }
+}
+
+fn install(requested: &UpdateRelease, target: &Path) -> Result<String, String> {
+    let _lock = INSTALL_LOCK
+        .try_lock()
+        .map_err(|_| "Another update is being installed.")?;
+    if RESTART_PATH.get().is_some() {
+        return Err("Restart Voltgeist to finish the pending update.".into());
+    }
+    let platform = platform_for(target);
+    // Resolve all asset URLs from the fixed upstream at install time. The webview
+    // selects a version only, never a download source, path or validation hash.
+    let json = curl_get_string(GITHUB_RELEASES_API)?;
+    let rel = release_for(&json, CURRENT_APP_VERSION, platform)?
+        .ok_or("No newer compatible release found.")?;
+    if rel.tag != requested.tag || rel.exe_name != requested.exe_name {
+        return Err("The release changed. Check for updates again to review it.".into());
+    }
+    let sums = rel
+        .sums_url
+        .as_deref()
+        .ok_or("This release has no checksum manifest.")?;
+    if !trusted_asset(&rel.exe_url, &rel.tag, &rel.exe_name)
+        || !trusted_asset(sums, &rel.tag, sums.rsplit('/').next().unwrap_or(""))
+    {
+        return Err("Unexpected release source.".into());
+    }
+    let expected = parse_sha256_sums(&curl_get_string(sums)?, &rel.exe_name)
+        .ok_or("No matching SHA-256 in the GitHub release.")?;
+    let root = if platform == Platform::Debian {
+        std::env::temp_dir()
+    } else {
+        target
+            .parent()
+            .ok_or("Unknown application directory.")?
+            .to_owned()
+    };
+    let stage = root.join(format!(
+        ".voltgeist-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    #[cfg_attr(not(unix),allow(unused_mut))]
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .create(&stage)
+        .map_err(|e| format!("Cannot stage an update here ({e}). Use the installer on GitHub."))?;
+    let file = stage.join(&rel.exe_name);
+    let program = stage.join("voltgeist");
+    let result = (|| {
+        curl_download_file(&rel.exe_url, &file)?;
+        let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+        if bytes.is_empty() || bytes.len() as u64 != rel.exe_size || sha256_hex(&bytes) != expected
+        {
+            return Err(
+                "The download did not match the release size and checksum. Nothing was installed."
+                    .into(),
+            );
+        }
+        drop(bytes);
+        match platform {
+            Platform::Debian => {
+                let info = Command::new("dpkg-deb")
+                    .arg("-f")
+                    .arg(&file)
+                    .arg("Package")
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                if !info.status.success()
+                    || String::from_utf8_lossy(&info.stdout).trim() != "voltgeist"
+                {
+                    return Err("Wrong package name.".into());
+                }
+                let status=Command::new("pkexec").arg("/usr/bin/dpkg").arg("-i").arg(&file).status()
+                    .map_err(|e|format!("Could not start the system installer ({e}). Install the .deb from GitHub."))?;
+                if !status.success() {
+                    return Err("System installation cancelled or failed.".into());
+                }
+            }
+            _ => {
+                let binary = if platform == Platform::Linux {
+                    unpack_linux(&file, &program)?;
+                    &program
+                } else {
+                    validate_program(&file, platform)?;
+                    &file
+                };
+                atomic_swap_executable(target, binary, &target.with_extension("exe.old"))?;
+            }
+        }
+        let _ = RESTART_PATH.set(target.to_owned());
+        Ok(rel.version)
+    })();
+    for tmp in [&file, &program] {
+        let _ = fs::remove_file(tmp);
+    }
+    let _ = fs::remove_dir(&stage);
+    result
+}
+
 pub fn download_and_install_update(
     release: &UpdateRelease,
     target_exe: &Path,
 ) -> UpdateInstallResult {
-    let download_path = target_exe.with_extension("exe.download");
-    let old_path = target_exe.with_extension("exe.old");
-
-    if let Err(err) = curl_download_file(&release.exe_url, &download_path) {
-        let _ = fs::remove_file(&download_path);
-        return UpdateInstallResult {
+    match install(release, target_exe) {
+        Ok(version) => UpdateInstallResult {
+            ok: true,
+            installed_version: Some(version),
+            sha256_verified: true,
+            restart_ready: true,
+            message: "Update installed and verified. Restarting Voltgeist.".into(),
+        },
+        Err(message) => UpdateInstallResult {
             ok: false,
             installed_version: None,
             sha256_verified: false,
             restart_ready: false,
-            message: format!("Download from GitHub failed: {err}"),
-        };
-    }
-
-    let bytes = match fs::read(&download_path) {
-        Ok(b) if !b.is_empty() => b,
-        _ => {
-            let _ = fs::remove_file(&download_path);
-            return UpdateInstallResult {
-                ok: false,
-                installed_version: None,
-                sha256_verified: false,
-                restart_ready: false,
-                message: "Downloaded update file was empty.".into(),
-            };
-        }
-    };
-
-    if release.exe_size > 0 && bytes.len() as u64 != release.exe_size {
-        let _ = fs::remove_file(&download_path);
-        return UpdateInstallResult {
-            ok: false,
-            installed_version: None,
-            sha256_verified: false,
-            restart_ready: false,
-            message: format!(
-                "Download size mismatch (got {} bytes, expected {}).",
-                bytes.len(),
-                release.exe_size
-            ),
-        };
-    }
-
-    let actual_hash = sha256_hex(&bytes);
-    let mut sha256_verified = false;
-    if let Some(ref sums_url) = release.sums_url {
-        match curl_get_string(sums_url) {
-            Ok(sums_text) => {
-                if let Some(expected) = parse_sha256_sums(&sums_text, &release.exe_name) {
-                    if expected != actual_hash {
-                        let _ = fs::remove_file(&download_path);
-                        return UpdateInstallResult {
-                            ok: false,
-                            installed_version: None,
-                            sha256_verified: false,
-                            restart_ready: false,
-                            message: "SHA256SUMS.txt checksum verification failed; update aborted."
-                                .into(),
-                        };
-                    }
-                    sha256_verified = true;
-                }
-            }
-            Err(err) => {
-                let _ = fs::remove_file(&download_path);
-                return UpdateInstallResult {
-                    ok: false,
-                    installed_version: None,
-                    sha256_verified: false,
-                    restart_ready: false,
-                    message: format!("Could not verify SHA256SUMS.txt from GitHub: {err}"),
-                };
-            }
-        }
-    }
-
-    if let Err(err) = atomic_swap_executable(target_exe, &download_path, &old_path) {
-        let _ = fs::remove_file(&download_path);
-        return UpdateInstallResult {
-            ok: false,
-            installed_version: None,
-            sha256_verified,
-            restart_ready: false,
-            message: err,
-        };
-    }
-
-    UpdateInstallResult {
-        ok: true,
-        installed_version: Some(release.version.clone()),
-        sha256_verified,
-        restart_ready: true,
-        message: format!(
-            "{} downloaded, verified, and installed in-place. Restart now to launch the new version.",
-            release.title
-        ),
+            message,
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_platform_and_rejects_setup_as_program() {
+        assert!(!supports_asset(
+            Platform::Windows,
+            "Voltgeist-V0.041-x64-setup.exe"
+        ));
+        assert!(supports_asset(
+            Platform::Linux,
+            "voltgeist-0.41.0-linux-x86_64.tar.gz"
+        ));
+        assert!(supports_asset(
+            Platform::Debian,
+            "voltgeist_0.41.0_amd64.deb"
+        ));
+        assert!(!trusted_asset(
+            "https://example.org/Voltgeist.exe",
+            "v0.041",
+            "Voltgeist.exe"
+        ));
+        assert!(trusted_asset(
+            "https://github.com/AmjadAAYD/Voltgeist/releases/download/v0.041/SHA256SUMS-V0.041.txt",
+            "v0.041",
+            "SHA256SUMS-V0.041.txt"
+        ));
+        let json = r#"[{"tag_name":"v0.041","assets":[{"name":"Voltgeist-x64-setup.exe"},{"name":"voltgeist_0.41.0_amd64.deb"},{"name":"SHA256SUMS-V0.041.txt","browser_download_url":"sums"}]}]"#;
+        assert!(release_for(json, "0.040", Platform::Windows)
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            release_for(json, "0.040", Platform::Debian)
+                .unwrap()
+                .unwrap()
+                .sums_url
+                .as_deref(),
+            Some("sums")
+        );
+    }
 
     #[test]
     fn sha256_matches_nist_vectors() {
@@ -568,11 +737,11 @@ mod tests {
     #[test]
     fn parses_github_release_and_skips_prereleases_and_older_versions() {
         let sample = r####"[
-            {"tag_name":"v0.029-beta","name":"Beta","draft":false,"prerelease":true,"body":"beta","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.029-beta","published_at":"2026-12-03","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/beta.exe","size":100}]},
-            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"legacy bridge","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v016.exe","size":1024}]},
-            {"tag_name":"v4.0.1","name":"Voltgeist V0.009.1","draft":false,"prerelease":false,"body":"legacy","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.0.1","published_at":"2026-09-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v009.exe","size":1024}]},
-            {"tag_name":"v0.028","name":"Voltgeist V0.028","draft":false,"prerelease":false,"body":"### Highlights\n- New features","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.028","published_at":"2026-12-04","assets":[{"name":"Voltgeist-V0.028-windows-x64-setup.exe","browser_download_url":"https://example.com/setup.exe","size":3000},{"name":"Voltgeist-V0.028-windows-x64.exe","browser_download_url":"https://example.com/Voltgeist.exe","size":2048},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.com/SHA256SUMS.txt","size":128}]},
-            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.027","published_at":"2026-12-01","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
+            {"tag_name":"v0.029-beta","name":"Beta","draft":false,"prerelease":true,"body":"beta","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.029-beta","published_at":"2026-12-03","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/beta.exe","size":100}]},
+            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"legacy bridge","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v016.exe","size":1024}]},
+            {"tag_name":"v4.0.1","name":"Voltgeist V0.009.1","draft":false,"prerelease":false,"body":"legacy","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.0.1","published_at":"2026-09-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/v009.exe","size":1024}]},
+            {"tag_name":"v0.028","name":"Voltgeist V0.028","draft":false,"prerelease":false,"body":"### Highlights\n- New features","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.028","published_at":"2026-12-04","assets":[{"name":"Voltgeist-V0.028-windows-x64-setup.exe","browser_download_url":"https://example.com/setup.exe","size":3000},{"name":"Voltgeist-V0.028-windows-x64.exe","browser_download_url":"https://example.com/Voltgeist.exe","size":2048},{"name":"SHA256SUMS.txt","browser_download_url":"https://example.com/SHA256SUMS.txt","size":128}]},
+            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.027","published_at":"2026-12-01","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
         ]"####;
         let found = parse_releases_json(sample, "0.027").unwrap().unwrap();
         assert_eq!(found.version, "0.028");
@@ -582,11 +751,14 @@ mod tests {
 
         // Legacy v4.1.0-preview.7 must never register as newer than 0.027
         let legacy_only = r####"[
-            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"current","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v0.027","published_at":"2026-11-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/cur.exe","size":1024}]},
-            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/Voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
+            {"tag_name":"v0.027","name":"Voltgeist V0.027","draft":false,"prerelease":false,"body":"current","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v0.027","published_at":"2026-11-28","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/cur.exe","size":1024}]},
+            {"tag_name":"v4.1.0-preview.7","name":"Voltgeist V0.016","draft":false,"prerelease":false,"body":"old","html_url":"https://github.com/AmjadAAYD/voltgeist/releases/tag/v4.1.0-preview.7","published_at":"2026-10-18","assets":[{"name":"Voltgeist.exe","browser_download_url":"https://example.com/old.exe","size":1024}]}
         ]"####;
         assert!(parse_releases_json(legacy_only, "0.027").unwrap().is_none());
-        assert_eq!(compare_versions("0.027", "4.1.0-preview.7"), Ordering::Greater);
+        assert_eq!(
+            compare_versions("0.027", "4.1.0-preview.7"),
+            Ordering::Greater
+        );
         assert_eq!(compare_versions("0.027", "4.0.1"), Ordering::Greater);
         assert_eq!(compare_versions("0.027.1", "0.027"), Ordering::Greater);
     }

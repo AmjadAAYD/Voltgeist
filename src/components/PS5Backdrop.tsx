@@ -1,14 +1,8 @@
+import {useQuietMotion,QuietLight} from "./QuietMotion";
 import { memo, useEffect, useRef, useState } from "react";
 import type { GameEntry, PlayerSlot } from "../bridge";
-import {
-  getGameArtPool,
-  getOrderedHeroCandidates,
-  isImagePredecoded,
-  preloadAndDecodeImage,
-  requestGameArtPool,
-  useCustomWallpaperVersion,
-} from "../lib/gameCovers";
-import { useAmbientSettings, type AmbientEngineSettings } from "../lib/ambientEngine";
+import {DashboardHero} from "./DashboardHero";
+import { type AmbientEngineSettings } from "../lib/ambientEngine";
 import { useGpuProfile } from "../lib/gpuTier";
 import {
   getLivingWorldIndex,
@@ -21,6 +15,7 @@ import {
 export type PS5BackdropMode = "games" | "controllers" | "studio" | "tools";
 
 interface PS5BackdropProps {
+  scope?:"games"|"studio";
   mode: PS5BackdropMode;
   featuredGame: GameEntry | null;
   games?: GameEntry[];
@@ -39,210 +34,6 @@ function parseHexNormRgb(hex: string | undefined | null): [number, number, numbe
   }
   return [46 / 255, 124 / 255, 246 / 255];
 }
-
-// Session-scoped set of broken/404 hero URLs so candidate selection is synchronous on frame 0
-// with ZERO stale-index double renders or repeated 404 retries.
-const failedHeroUrls = new Set<string>();
-
-/**
- * Ultra-Light 2-Layer Cinema Dissolve Hero.
- * Mounts AT MOST 2 <img> layers (opaque underlay + active crossfade) instead of 10-16 simultaneous
- * full-screen compositor textures, cutting iGPU RAM/bandwidth by ~85% while keeping zero-flash
- * smooth transitions across every computer (integrated Intel/AMD graphics and dedicated GPUs).
- */
-const CrossfadeGameHero = memo(function CrossfadeGameHero({
-  game,
-  wakeReady,
-  fastMode,
-  onResolvedSrc,
-}: {
-  game: GameEntry;
-  games?: GameEntry[];
-  wakeReady: boolean;
-  fastMode: boolean;
-  onResolvedSrc?: (src: string | null) => void;
-}) {
-  const customVer = useCustomWallpaperVersion();
-  const [, setFailTick] = useState(0);
-  const candidates = getOrderedHeroCandidates(game);
-  const targetSrc = candidates.find((u) => !failedHeroUrls.has(u)) ?? candidates[0] ?? null;
-
-  const [activeUrl, setActiveUrl] = useState<string | null>(() => targetSrc);
-  const [underlayUrl, setUnderlayUrl] = useState<string | null>(() => targetSrc);
-  const [fadingIn, setFadingIn] = useState<boolean>(false);
-
-  const activeUrlRef = useRef<string | null>(activeUrl);
-  const settleTimerRef = useRef<number | null>(null);
-  const transitionSeqRef = useRef<number>(0);
-
-  activeUrlRef.current = activeUrl;
-
-  // Lazy-fetch official art pool only after wake settles if not already cached
-  useEffect(() => {
-    if (!wakeReady) return;
-    if (getGameArtPool(game)) return;
-    const timer = window.setTimeout(() => {
-      void requestGameArtPool(game, false);
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [game.id, wakeReady]);
-
-  const fadeMs = fastMode ? 180 : 320;
-
-  useEffect(() => {
-    if (!targetSrc) return;
-    if (targetSrc === activeUrlRef.current) return;
-
-    const seq = ++transitionSeqRef.current;
-
-    const commitSwap = (readyUrl: string) => {
-      if (transitionSeqRef.current !== seq) return;
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-        settleTimerRef.current = null;
-      }
-
-      const prev = activeUrlRef.current;
-      if (!prev || prev === readyUrl) {
-        setUnderlayUrl(readyUrl);
-        setActiveUrl(readyUrl);
-        setFadingIn(false);
-        return;
-      }
-
-      // Pin previous image opaque underneath, mount new image at opacity 0, then fade in next frame
-      setUnderlayUrl(prev);
-      setActiveUrl(readyUrl);
-      setFadingIn(true);
-
-      window.requestAnimationFrame(() => {
-        if (transitionSeqRef.current !== seq) return;
-        setFadingIn(false);
-        settleTimerRef.current = window.setTimeout(() => {
-          if (transitionSeqRef.current !== seq) return;
-          setUnderlayUrl(readyUrl);
-          settleTimerRef.current = null;
-        }, fadeMs + 60);
-      });
-    };
-
-    if (isImagePredecoded(targetSrc) || targetSrc.startsWith("data:") || targetSrc.startsWith("/")) {
-      commitSwap(targetSrc);
-      return;
-    }
-
-    void preloadAndDecodeImage(targetSrc).then((ok) => {
-      if (transitionSeqRef.current !== seq) return;
-      if (ok) {
-        commitSwap(targetSrc);
-      } else {
-        failedHeroUrls.add(targetSrc);
-        setFailTick((n) => n + 1);
-      }
-    });
-  }, [targetSrc, customVer, fadeMs]);
-
-  useEffect(() => {
-    return () => {
-      transitionSeqRef.current += 1;
-      if (settleTimerRef.current !== null) {
-        window.clearTimeout(settleTimerRef.current);
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    onResolvedSrc?.(activeUrl ?? underlayUrl ?? null);
-  }, [activeUrl, underlayUrl, onResolvedSrc]);
-
-  const hasSeparateUnderlay = Boolean(underlayUrl && underlayUrl !== activeUrl);
-
-  return (
-    <div
-      data-testid="ps5-crossfade-hero"
-      style={{
-        position: "absolute",
-        inset: 0,
-        backgroundColor: "#050812",
-        contain: "strict",
-      }}
-    >
-      {hasSeparateUnderlay && underlayUrl && (
-        <img
-          key={`underlay:${underlayUrl}`}
-          src={underlayUrl}
-          alt=""
-          decoding="async"
-          referrerPolicy="no-referrer"
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            display: "block",
-            objectFit: "cover",
-            zIndex: 1,
-            opacity: 0.96,
-            pointerEvents: "none",
-          }}
-        />
-      )}
-
-      {activeUrl && (
-        <img
-          key={`active:${activeUrl}`}
-          src={activeUrl}
-          alt={game.title}
-          loading="eager"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => {
-            if (!failedHeroUrls.has(activeUrl)) {
-              failedHeroUrls.add(activeUrl);
-              setFailTick((n) => n + 1);
-            }
-          }}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            display: "block",
-            objectFit: "cover",
-            zIndex: 2,
-            opacity: fadingIn ? 0 : 0.96,
-            pointerEvents: "none",
-            transition: hasSeparateUnderlay
-              ? `opacity ${fadeMs}ms cubic-bezier(0.22, 1, 0.36, 1)`
-              : "none",
-          }}
-        />
-      )}
-
-      {/* Clean Legibility Scrims (preserve crisp center wallpaper while anchoring HUD contrast) */}
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          zIndex: 3,
-          background:
-            "linear-gradient(96deg, rgba(4, 7, 14, 0.56) 0%, rgba(5, 9, 18, 0.26) 42%, rgba(4, 7, 14, 0.08) 74%, rgba(4, 7, 14, 0.24) 100%)",
-          pointerEvents: "none",
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          inset: 0,
-          zIndex: 3,
-          background:
-            "linear-gradient(180deg, rgba(4, 7, 14, 0.42) 0%, rgba(4, 7, 14, 0.05) 26%, rgba(4, 7, 14, 0.14) 68%, rgba(4, 7, 14, 0.68) 100%)",
-          pointerEvents: "none",
-        }}
-      />
-    </div>
-  );
-});
 
 /**
  * Native WebGL2 Living Multi-World Atmosphere Canvas.
@@ -445,11 +236,12 @@ function LivingAtmosphereCanvas({
 export const PS5Backdrop = memo(function PS5Backdrop({
   mode,
   featuredGame,
-  games = [],
+  scope, games = [],
   activeSlot,
   onHeroSrcResolved,
 }: PS5BackdropProps) {
-  const [ambientSettings] = useAmbientSettings();
+  const {scene,strength,ambientSettings}=useQuietMotion(scope);
+  const quiet=scene!=="Original";
   const [gpuProfile] = useGpuProfile();
   const isFastGpuMode = gpuProfile.effectiveTier === "fast";
   // Always wait until post-commit DOM inspection confirms the wake intro is done
@@ -507,10 +299,11 @@ export const PS5Backdrop = memo(function PS5Backdrop({
   }, [wakeReady]);
 
   const isGameSirSlot = Boolean(activeSlot?.model_id?.startsWith("gamesir_"));
+  const isEight = activeSlot?.model_id.startsWith("eightbitdo_");
   const isGenericSlot = activeSlot?.model_id === "generic_xinput";
   const isEasySmxSlot = Boolean(activeSlot && !isGameSirSlot && !isGenericSlot);
 
-  const brandStudioAccentHex = isGameSirSlot
+  const brandStudioAccentHex = isGameSirSlot || isEight
     ? "#DC2626"
     : isEasySmxSlot
       ? "#D99B26"
@@ -531,8 +324,8 @@ export const PS5Backdrop = memo(function PS5Backdrop({
       ? ambientSettings.livingWorldId
       : LIVING_WORLDS[ambientSettings.livingSeed % LIVING_WORLDS.length]?.id ?? "vapor";
   // Run WebGL2 on non-iGPU systems; run vivid zero-lag GPU-composited living atmosphere on iGPU and over game wallpapers
-  const shouldMountWebGl = wakeReady && !isStill && !isFastGpuMode && !showGameHero;
-  const shouldShowVividAtmosphere = !isStill && (isFastGpuMode || showGameHero);
+  const shouldMountWebGl = !quiet && wakeReady && !isStill && !isFastGpuMode && !showGameHero;
+  const shouldShowVividAtmosphere = !quiet && !isStill && (isFastGpuMode || showGameHero);
   const motionIntensity = showGameHero
     ? 0.96
     : mode === "games"
@@ -554,29 +347,31 @@ export const PS5Backdrop = memo(function PS5Backdrop({
   return (
     <>
       <div
-        className="wake-backdrop-layer"
+        className="wake-backdrop-layer" data-vg-games={quiet && scope==="games"?"true":undefined}
         style={{
           position: "absolute",
           inset: 0,
           zIndex: 0,
           overflow: "hidden",
           pointerEvents: "none",
-          backgroundColor: "#04070E",
+          backgroundColor: quiet ? "#191c22" : "#04070E",
         }}
       >
+        {quiet && !showGameHero && <div style={{position:"absolute",inset:0,background:"radial-gradient(ellipse at 64% 40%,#3a3f47,#17191e 68%,#0f1114)"}}/>}
+        {quiet && <QuietLight scene={scene} strength={strength}/>}
         {/* 1. Ultra-Light 2-Layer Cinema Dissolve Hero (0ms input stall on integrated GPUs) */}
         {showGameHero && featuredGame && (
-          <CrossfadeGameHero
+          <DashboardHero
             game={featuredGame}
             games={games}
-            wakeReady={wakeReady}
+            still={scene==="Still" || (!quiet && isStill)}
             fastMode={isFastGpuMode}
             onResolvedSrc={onHeroSrcResolved}
           />
         )}
 
         {/* Lightweight Zero-GPU Architectural Obsidian Base (active on integrated GPUs & Still mode) */}
-        {!showGameHero && isStill && (
+        {!quiet && !showGameHero && isStill && (
           <div
             style={{
               position: "absolute",
@@ -590,11 +385,12 @@ export const PS5Backdrop = memo(function PS5Backdrop({
         {(mode === "studio" || mode === "controllers") && activeSlot && (
           <div
             data-testid="studio-brand-aura"
-            data-brand-aura={isGameSirSlot ? "gamesir-crimson" : isEasySmxSlot ? "easysmx-gold" : "generic-emerald"}
+            data-brand-aura={isEight ? "8bitdo" : isGameSirSlot ? "gamesir-crimson" : isEasySmxSlot ? "easysmx-gold" : "generic-emerald"}
             style={{
               position: "absolute",
               inset: 0,
-              background: isGameSirSlot
+              opacity:quiet?.28:1,
+              background: isGameSirSlot || isEight
                 ? "radial-gradient(66% 56% at 16% 16%, rgba(220, 38, 38, 0.30) 0%, transparent 66%), radial-gradient(60% 56% at 86% 84%, rgba(185, 28, 28, 0.22) 0%, transparent 68%)"
                 : isEasySmxSlot
                   ? "radial-gradient(66% 56% at 16% 16%, rgba(234, 168, 42, 0.26) 0%, transparent 66%), radial-gradient(60% 56% at 86% 84%, rgba(217, 119, 6, 0.18) 0%, transparent 68%)"

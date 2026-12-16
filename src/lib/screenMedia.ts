@@ -113,38 +113,53 @@ export async function loadScreenMedia(url: string): Promise<DecodedScreenMedia> 
   const gif = isGifHeader(bytes) || mime.toLowerCase().includes("image/gif");
 
   // Prefer Chromium/WebView2 ImageDecoder for lossless multi-frame GIF playback and flashing
-  const ImageDecoderCtor = (globalThis as unknown as {
-    ImageDecoder?: new (init: { data: BufferSource; type: string }) => {
-      tracks: { ready: Promise<void>; selectedTrack?: { frameCount: number } | null };
-      decode: (opts: { frameIndex: number }) => Promise<{
-        image: VideoFrame & {
-          displayWidth: number;
-          displayHeight: number;
-          duration?: number | null;
-          close: () => void;
-        };
-      }>;
-      close: () => void;
-    };
-  }).ImageDecoder;
+  const ImageDecoderCtor = (
+    globalThis as unknown as {
+      ImageDecoder?: new (init: { data: BufferSource; type: string }) => {
+        tracks: { ready: Promise<void>; selectedTrack?: { frameCount: number } | null };
+        decode: (opts: { frameIndex: number }) => Promise<{
+          image: VideoFrame & {
+            displayWidth: number;
+            displayHeight: number;
+            duration?: number | null;
+            close: () => void;
+          };
+        }>;
+        close: () => void;
+      };
+    }
+  ).ImageDecoder;
 
+  if (gif && (bytes[6] + 256 * bytes[7]) * (bytes[8] + 256 * bytes[9]) > 8388608)
+    throw Error("Use a GIF smaller than 8 megapixels per frame.");
+  const retain = async (source: ImageBitmapSource, w: number, h: number) => {
+    const scale = Math.min(1, 480 / w, 320 / h);
+    return createImageBitmap(source, {
+      resizeWidth: Math.max(1, Math.round(scale * w)),
+      resizeHeight: Math.max(1, Math.round(scale * h)),
+      resizeQuality: "high",
+    });
+  };
   if (gif && typeof ImageDecoderCtor === "function") {
+    const frames: DecodedScreenFrame[] = [];
+    let decoder: InstanceType<NonNullable<typeof ImageDecoderCtor>> | undefined;
     try {
       const ownedBuf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-      const decoder = new ImageDecoderCtor({ data: ownedBuf, type: "image/gif" });
+      decoder = new ImageDecoderCtor({ data: ownedBuf, type: "image/gif" });
       await decoder.tracks.ready;
       const count = Math.min(Math.max(1, decoder.tracks.selectedTrack?.frameCount ?? 1), 160);
-      const frames: DecodedScreenFrame[] = [];
+
       let delaySum = 0;
 
       for (let idx = 0; idx < count; idx += 1) {
         const decoded = await decoder.decode({ frameIndex: idx });
         const vf = decoded.image;
-        const bitmap = await createImageBitmap(vf);
+        const bitmap = await retain(vf, vf.displayWidth, vf.displayHeight).catch((e) => {
+          vf.close();
+          throw e;
+        });
         const delayMs =
-          typeof vf.duration === "number" && vf.duration > 0
-            ? Math.max(20, Math.round(vf.duration / 1000))
-            : 80;
+          typeof vf.duration === "number" && vf.duration > 0 ? Math.max(20, Math.round(vf.duration / 1000)) : 80;
         vf.close();
         delaySum += delayMs;
         frames.push({
@@ -155,7 +170,6 @@ export async function loadScreenMedia(url: string): Promise<DecodedScreenMedia> 
           close: () => bitmap.close(),
         });
       }
-      decoder.close();
 
       if (frames.length > 0) {
         const avgDelay = Math.max(20, Math.round(delaySum / frames.length));
@@ -176,7 +190,52 @@ export async function loadScreenMedia(url: string): Promise<DecodedScreenMedia> 
         };
       }
     } catch {
-      // Fall back to standard Blob object URL image below
+      for (const f of frames) f.close?.();
+    } finally {
+      decoder?.close();
+    }
+  }
+
+  // WebKitGTK may not expose ImageDecoder. Composite GIF deltas before
+  // resizing each frame so the transfer matches the animated preview.
+  if (gif) {
+    const { GifReader } = await import("omggif");
+    const reader = new GifReader(bytes),
+      { width, height } = reader;
+    const frames: DecodedScreenFrame[] = [];
+    let rgba = new Uint8ClampedArray(width * height * 4);
+    const dispose = () => frames.forEach((f) => f.close?.());
+    try {
+      for (let i = 0; i < Math.min(reader.numFrames(), 160); i++) {
+        const info = reader.frameInfo(i);
+        if (info.x + info.width > width || info.y + info.height > height) throw Error("Invalid GIF bounds");
+        const before = info.disposal === 3 ? rgba.slice() : null;
+        reader.decodeAndBlitFrameRGBA(i, rgba);
+        const bmp = await retain(new ImageData(rgba, width, height), width, height);
+        frames.push({
+          source: bmp,
+          width: bmp.width,
+          height: bmp.height,
+          delayMs: Math.max(20, info.delay * 10 || 80),
+          close: () => bmp.close(),
+        });
+        if (before) rgba = before;
+        else if (info.disposal === 2) {
+          for (let y = info.y; y < info.y + info.height; y++)
+            rgba.fill(0, 4 * (y * width + info.x), 4 * (y * width + info.x + info.width));
+        }
+      }
+      if (!frames.length) throw Error("No GIF frames");
+      return {
+        url: trimmed,
+        isAnimated: frames.length > 1,
+        frames,
+        defaultDelayMs: Math.round(frames.reduce((n, f) => n + f.delayMs, 0) / frames.length),
+        dispose,
+      };
+    } catch (e) {
+      dispose();
+      throw e;
     }
   }
 
@@ -209,7 +268,7 @@ export async function loadScreenMedia(url: string): Promise<DecodedScreenMedia> 
 export function drawScreenFrame(
   ctx: CanvasRenderingContext2D,
   frame: DecodedScreenFrame,
-  params: ScreenRenderParams
+  params: ScreenRenderParams,
 ): void {
   ctx.save();
   ctx.fillStyle = "#040812";
@@ -220,8 +279,10 @@ export function drawScreenFrame(
   ctx.filter = `brightness(${100 + params.brightness}%) contrast(${Math.round(params.contrast * 100)}%)`;
   const fw = Math.max(1, frame.width);
   const fh = Math.max(1, frame.height);
-  const ratio =
-    params.fitMode === "fill" ? Math.max(160 / fw, 80 / fh) : Math.min(160 / fw, 80 / fh);
+  const sideways = Math.abs(params.rotationDeg % 180) === 90;
+  const rw = sideways ? fh : fw,
+    rh = sideways ? fw : fh;
+  const ratio = params.fitMode === "fill" ? Math.max(160 / rw, 80 / rh) : Math.min(160 / rw, 80 / rh);
   const dw = fw * ratio;
   const dh = fh * ratio;
   ctx.drawImage(frame.source, -dw / 2, -dh / 2, dw, dh);
@@ -231,7 +292,7 @@ export function drawScreenFrame(
 export function extractScreenAnimationRgbaFrames(
   media: DecodedScreenMedia,
   params: ScreenRenderParams,
-  maxFrames = 120
+  maxFrames = 120,
 ): { frames: number[][]; delayMs: number } {
   const off = document.createElement("canvas");
   off.width = 160;
@@ -248,4 +309,34 @@ export function extractScreenAnimationRgbaFrames(
   }
   const delayMs = Math.max(20, Math.min(2550, Math.round(media.defaultDelayMs * step)));
   return { frames: out, delayMs };
+}
+
+// Prepare the actual framed LCD pixels for Workshop, never the original photo or video.
+export async function prepareScreenPost(url: string, params: ScreenRenderParams) {
+  const media = await loadScreenMedia(url);
+  try {
+    const c = document.createElement("canvas");
+    c.width = 160;
+    c.height = 80;
+    const ctx = c.getContext("2d", { willReadFrequently: true })!;
+    if (!media.isAnimated) {
+      drawScreenFrame(ctx, media.frames[0], params);
+      return { mediaType: "image", mediaBase64: c.toDataURL("image/png").split(",")[1] };
+    }
+    const { GIFEncoder, quantize, applyPalette } = await import("gifenc");
+    const encoder = GIFEncoder();
+    for (const frame of media.frames) {
+      drawScreenFrame(ctx, frame, params);
+      const data = ctx.getImageData(0, 0, 160, 80).data,
+        palette = quantize(data, 128);
+      encoder.writeFrame(applyPalette(data, palette), 160, 80, { palette, delay: frame.delayMs, repeat: 0 });
+    }
+    encoder.finish();
+    let binary = "";
+    const bytes = encoder.bytes();
+    for (let i = 0; i < bytes.length; i += 16384) binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+    return { mediaType: "gif", mediaBase64: btoa(binary) };
+  } finally {
+    media.dispose();
+  }
 }

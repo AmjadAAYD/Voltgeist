@@ -215,9 +215,9 @@ impl GuideDaemonManager {
                 let sleep_ms = if detector.is_home_held() {
                     16
                 } else if any_connected {
-                    45
+                    60
                 } else {
-                    180
+                    220
                 };
                 std::thread::sleep(Duration::from_millis(sleep_ms));
             }

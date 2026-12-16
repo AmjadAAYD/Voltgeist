@@ -1,4 +1,9 @@
-import { useState, type ReactNode } from "react";
+import {chooseIndicator,useIndicator,useTabPosition,windowsTaskbar} from "../../lib/taskbar";
+import "./settingsConsole.css";
+import {ArrivalChoice} from "../../components/IntroOverlay";
+import {linux} from "../../lib/platform";
+import {MotionPreferences} from "../../components/QuietMotion";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import {
@@ -10,6 +15,7 @@ import {
   type UpdateCheckResult,
 } from "../../bridge";
 import { playCue } from "../../audio";
+import { invoke } from "@tauri-apps/api/core";
 import { LANGUAGE_OPTIONS, tr, type AppLang } from "../../i18n";
 import { useEscapeLayer } from "../../lib/escapeStack";
 import { formatSlotTransport } from "../../components/HardwareRender";
@@ -31,8 +37,8 @@ import type { StudioConfigState } from "../studio/studioConfig";
 import {
   GITHUB_ISSUES_URL,
   GITHUB_REPO_URL,
-  SUPPORT_KOFI_URL,
-  SUPPORT_REFERRAL_URL,
+  VOLTGEIST_HOME,
+  EASYSMX_HOME,
 } from "../../components/SupportPopover";
 
 type SettingsSectionId =
@@ -131,6 +137,7 @@ export function PS5SettingsView({
   onToggleMouseMode,
   onScanLiveControllers,
 }: PS5SettingsViewProps) {
+  const [battery,setBattery]=useState(()=>localStorage.getItem("voltgeist.battery")!=="off");
   const [section, setSection] = useState<SettingsSectionId>("diagnostics");
   const [diagLog, setDiagLog] = useState<string[]>([
     "Ready · Safe hardware read/write verification active.",
@@ -154,12 +161,12 @@ export function PS5SettingsView({
     onClose();
   });
 
-  if (!open) return null;
+
 
   const railItems: { id: SettingsSectionId; label: string; glyph: ReactNode }[] = [
     { id: "diagnostics", label: tr(language, "diagnosticsTitle"), glyph: <DiagGlyph /> },
-    { id: "overlay", label: "3D HUD Overlay", glyph: <OverlayGlyph /> },
-    { id: "gamedb", label: "Game Databases", glyph: <DatabaseGlyph /> },
+    { id: "overlay", label: tr(language,"hud"), glyph: <OverlayGlyph /> },
+    { id: "gamedb", label: tr(language,"databases"), glyph: <DatabaseGlyph /> },
     { id: "appearance", label: tr(language, "settings_appearance"), glyph: <SparkGlyph /> },
     { id: "presence", label: tr(language, "settings_presence"), glyph: <DiscordGlyph /> },
     { id: "language", label: tr(language, "languageTitle"), glyph: <GlobeGlyph /> },
@@ -170,6 +177,10 @@ export function PS5SettingsView({
     { id: "feedback_support", label: tr(language, "settings_feedback_support"), glyph: <SupportChatGlyph /> },
     { id: "support", label: tr(language, "settings_about"), glyph: <HeartGlyph /> },
   ];
+
+  const indicator = useIndicator();
+  useTabPosition(open ? railItems.findIndex(item=>item.id===section) : -1,railItems.length,1);
+  if (!open) return null;
 
   async function runReadScan() {
     if (scanning) return;
@@ -235,7 +246,7 @@ export function PS5SettingsView({
 
   const content = (
     <motion.div
-      data-testid="ps5-settings-view"
+      className="vgSettings" data-testid="ps5-settings-view"
       initial={{ opacity: 0, scale: 0.96, y: 22 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.97, y: 14 }}
@@ -273,7 +284,7 @@ export function PS5SettingsView({
               onClose();
             }}
             className="ps5-icon-circle"
-            title="Back to Horizon Mode (Esc)"
+            aria-label="Back" title="Back (Esc)"
             style={{ width: 46, height: 46 }}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
@@ -313,7 +324,7 @@ export function PS5SettingsView({
               : "No Active Controller"}
           </span>
           <span style={{ opacity: 0.35 }}>|</span>
-          <span>V0.028 · {language.toUpperCase()}</span>
+          <span>V0.029 · {language.toUpperCase()}</span>
         </div>
       </header>
 
@@ -349,7 +360,7 @@ export function PS5SettingsView({
                 <button
                   key={item.id}
                   type="button"
-                  data-testid={`ps5-settings-tab-${item.id}`}
+                  aria-current={active?"page":undefined} data-testid={`ps5-settings-tab-${item.id}`}
                   onClick={() => {
                     playCue("nav");
                     setSection(item.id);
@@ -364,7 +375,7 @@ export function PS5SettingsView({
                     borderRadius: 14,
                     border: "none",
                     background: "transparent",
-                    color: active ? "#FFFFFF" : "rgba(204, 220, 232, 0.66)",
+                    color: active ? "#101b30" : "rgba(204, 220, 232, 0.66)",
                     cursor: "pointer",
                     textAlign: "left",
                     fontFamily: "var(--font-display)",
@@ -380,14 +391,14 @@ export function PS5SettingsView({
                         position: "absolute",
                         inset: 0,
                         borderRadius: 14,
-                        background: "rgba(94, 234, 212, 0.11)",
-                        borderLeft: "3px solid #5EEAD4",
+                        background: "linear-gradient(110deg,#ffffff,#d9e9fb)",
+                        
                         boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.12)",
                         pointerEvents: "none",
                       }}
                     />
                   )}
-                  <span style={{ position: "relative", zIndex: 1, opacity: active ? 1 : 0.72, display: "inline-flex", color: active ? "#5EEAD4" : "inherit" }}>
+                  <span style={{ position: "relative", zIndex: 1, opacity: active ? 1 : 0.72, display: "inline-flex", color: active ? "#101b30" : "inherit" }}>
                     {item.glyph}
                   </span>
                   <span style={{ position: "relative", zIndex: 1 }}>{item.label}</span>
@@ -447,7 +458,7 @@ export function PS5SettingsView({
 
         {/* Right Full-Width Open Hairline Inspector (Zero empty right void, instant tab switches) */}
         <section
-          className="scroll-clean"
+          key={section} className="scroll-clean"
           style={{
             overflowY: "auto",
             paddingRight: 18,
@@ -466,13 +477,13 @@ export function PS5SettingsView({
               <>
                 <SettingsSectionTitle
                   title={tr(language, "diagnosticsTitle")}
-                  subtitle="Scan connected receivers and Bluetooth LE radios, verify KeyLinker framing, and inspect live hardware telemetry."
+                  subtitle="Check your controller connection, receiver and input data."
                 />
                 <div className="hz-hairline-list">
                   <HairlineActionRow
-                    title="Read Scan (Live Hardware Inventory)"
-                    desc="Probes USB links, 2.4 GHz wireless dongles, live gamepad slots, and advertising Bluetooth LE devices."
-                    cta={scanning ? "Scanning..." : "Run Read Scan"}
+                    title="Find controllers"
+                    desc="Search USB, wireless receivers and nearby Bluetooth devices."
+                    cta={scanning ? "Scanning..." : "Scan now"}
                     primary
                     onClick={() => void runReadScan()}
                   />
@@ -484,7 +495,7 @@ export function PS5SettingsView({
                   />
                   <HairlineActionRow
                     title="Bluetooth Pairing"
-                    desc="Open system Bluetooth settings if you prefer pairing EasySMX controllers directly."
+                    desc={linux ? "Open your Linux desktop Bluetooth manager to pair EasySMX, GameSir, or 8BitDo controllers." : "Open system Bluetooth settings if you prefer pairing EasySMX controllers directly."}
                     cta="Open Bluetooth"
                     onClick={() => {
                       playCue("enter");
@@ -542,9 +553,19 @@ export function PS5SettingsView({
               <>
                 <SettingsSectionTitle
                   title={tr(language, "settings_appearance")}
-                  subtitle="Customize Horizon (Main Theme), manage hidden dashboard games, or tune the 100-variant ambient motion canvas."
+                  subtitle="Customize how Voltgeist looks and moves. Changes save automatically."
                 />
                 <div className="hz-hairline-list">
+                  {windowsTaskbar && <div className="vgIndicator">
+                    <div><h3>Windows taskbar</h3>
+                    <p id="vgBarHint">{indicator==="tabs"?"The line tracks your tab position. It’s a visual effect and does not indicate a download.":indicator==="battery"?"Show the connected controller’s battery level when available.":"Hide the progress line under the Voltgeist icon."}</p></div>
+                    <div role="group" aria-label="Taskbar indicator" aria-describedby="vgBarHint">
+                      {(["tabs","battery","off"] as const).map((value,i)=>
+                        <button type="button" key={value} data-testid={"indicator-"+value} aria-pressed={indicator===value} onClick={()=>chooseIndicator(value)}>{["Tab position","Battery","Off"][i]}</button>)}
+                    </div>
+                  </div>}
+                  <HairlineActionRow title="Play &amp; Learn" desc="Try a controller lesson with live or sample input." cta="Open" onClick={()=>{onClose();window.dispatchEvent(new Event("vg-learn"))}}/>
+                  <MotionPreferences/>
                   {/* Universal Graphics & Performance Mode (auto-optimized for Integrated Graphics / low-spec PCs) */}
                   <div className="hz-row" data-testid="settings-performance-row" style={{ padding: "22px 8px", flexWrap: "wrap", gap: 14 }}>
                     <div style={{ minWidth: 0, flex: "1 1 320px" }}>
@@ -698,7 +719,7 @@ export function PS5SettingsView({
                   )}
                   <div className="hz-row" style={{ padding: "22px 8px", flexWrap: "wrap" }}>
                     <div>
-                      <div style={{ fontSize: 17.5, fontWeight: 500, color: "#FFFFFF" }}>Ambient Motion Mode</div>
+                      <div style={{ fontSize: 17.5, fontWeight: 500, color: "#FFFFFF" }}>Original ambient motion</div>
                       <div style={{ fontSize: 14.5, color: "rgba(195, 214, 226, 0.7)", marginTop: 4 }}>
                         {ambient.mode === "mashup"
                           ? `Smart Mashup: ${mashupPair[0].name} + ${mashupPair[1].name}`
@@ -771,13 +792,14 @@ export function PS5SettingsView({
 
                   <HairlineSwitchRow
                     title="Startup Console Wake"
-                    desc="Play the calm twilight console wake animation and warm low-pass chord when Voltgeist launches."
+                    desc="Fade from an animated scene into your dashboard."
                     checked={introAtLaunch}
                     onToggle={onToggleIntroAtLaunch}
                   />
+          <ArrivalChoice/>
                   <HairlineActionRow
                     title="Preview Console Wake"
-                    desc="Replay the calm WebGL2 twilight wake transition immediately."
+                    desc="Preview the selected scene without restarting."
                     cta="Replay Wake"
                     onClick={onReplayIntro}
                   />
@@ -792,6 +814,11 @@ export function PS5SettingsView({
                   subtitle="Hold the Xbox / Home button anywhere in Windows to wake Horizon Fullscreen Console Mode, press Home + RB for the gamepad-navigable Quick Blade over games, share live controller telemetry on Discord, and monitor battery directly on the taskbar."
                 />
                 <div className="hz-hairline-list">
+                  <DesktopPreferences/>
+                  <HairlineSwitchRow
+                    title="Battery notifications"
+                    desc="Notify me at 20%, 10% and full charge."
+                    checked={battery} onToggle={()=>{localStorage.setItem("voltgeist.battery", battery?"off":"on");setBattery(!battery)}}/>
                   <HairlineSwitchRow
                     title="Global Xbox / Home Button (PS5 Dual-Action)"
                     desc="Listens natively in the background even while minimized to tray or inside borderless games. Hold Home for Fullscreen Console Mode; use the Quick Blade combo for instant profile, RGB, Eco, and vibration control."
@@ -883,15 +910,24 @@ export function PS5SettingsView({
                     }
                   />
 
-                  <HairlineActionRow
-                    title="Avoid Xbox Game Bar Conflict (Optional)"
-                    desc="If Windows Game Bar pops up when tapping Home, open Windows Gaming settings and turn off 'Open Game Bar using this button on a controller'."
-                    cta="Open Game Bar Settings"
-                    onClick={() => {
-                      playCue("enter");
-                      void backend.openExternalUrl("ms-settings:gaming-gamebar").catch(() => {});
-                    }}
-                  />
+                  {linux ? (
+                    <div className="hz-row" style={{ padding: "18px 8px", flexDirection: "column", alignItems: "stretch", gap: 6 }}>
+                      <div style={{ fontSize: 15, fontWeight: 600, color: "#FFFFFF" }}>Linux Desktop &amp; Steam Input Tips</div>
+                      <div style={{ fontSize: 13, color: "rgba(195, 214, 226, 0.78)", lineHeight: 1.5 }}>
+                        On Linux, Voltgeist reads physical controllers through evdev and creates Voltgeist Virtual Gamepad via /dev/uinput. PC Mode can isolate your controller, relay rumble and drive the keyboard and mouse on Wayland or X11.
+                      </div>
+                    </div>
+                  ) : (
+                    <HairlineActionRow
+                      title="Avoid Xbox Game Bar Conflict (Optional)"
+                      desc="If Windows Game Bar pops up when tapping Home, open Windows Gaming settings and turn off 'Open Game Bar using this button on a controller'."
+                      cta="Open Game Bar Settings"
+                      onClick={() => {
+                        playCue("enter");
+                        void backend.openExternalUrl("ms-settings:gaming-gamebar").catch(() => {});
+                      }}
+                    />
+                  )}
 
                   <HairlineSwitchRow
                     title="Discord Rich Presence"
@@ -1002,7 +1038,7 @@ export function PS5SettingsView({
                     <div style={{ minWidth: 260, flex: 1 }}>
                       <div style={{ fontSize: 17, fontWeight: 500, color: "#FFFFFF" }}>Discord Application ID (Optional)</div>
                       <div style={{ fontSize: 14, color: "rgba(195, 214, 226, 0.7)", marginTop: 4 }}>
-                        Leave blank for the built-in Voltgeist App ID, or enter your own Discord Developer Portal ID with an x20ctl_logo artwork asset.
+                        Leave blank for the Voltgeist application. Custom Discord applications need a matching Rich Presence artwork key.
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1058,11 +1094,7 @@ export function PS5SettingsView({
                     }}
                   />
 
-                  <HairlineInfoRow
-                    kicker="WINDOWS SHELL INTEGRATION"
-                    title="Taskbar Battery Progress & Zero-Friction Tray Clicks"
-                    desc="Left-click on the vibrant Voltgeist tray icon opens the compact Quick Tray Popover above the taskbar; Right-click or Double-click opens the Full App directly. When connected, Windows ITaskbarList3 shows a live battery progress overlay directly on the taskbar icon (green healthy, amber <= 35%, red warning <= 20%) and rich hover status."
-                  />
+                  {windowsTaskbar && <HairlineInfoRow kicker="WINDOWS" title="System tray" desc="Click the tray icon for quick controls. Double-click to open Voltgeist. Change the taskbar indicator in Appearance."/>}
                 </div>
               </>
             )}
@@ -1081,63 +1113,25 @@ export function PS5SettingsView({
               <>
                 <SettingsSectionTitle
                   title="Game Metadata & Artwork Databases"
-                  subtitle="Scan and enrich games across LaunchBox GamesDB (100,000+ titles), SteamGridDB, TheGamesDB, IGDB, and EmuMovies."
+                  subtitle="Search the online catalog and manage artwork sources."
                 />
                 <GameDatabaseSettingsPanel />
               </>
             )}
 
             {section === "language" && (
-              <>
-                <SettingsSectionTitle
-                  title={tr(language, "languageTitle")}
-                  subtitle="Switch display language immediately across Horizon navigation, Studio workbenches, and News Hub."
-                />
-                <div className="hz-hairline-list">
-                  {LANGUAGE_OPTIONS.map((opt) => {
-                    const active = language.toUpperCase() === opt.code;
-                    return (
-                      <button
-                        key={opt.code}
-                        type="button"
-                        data-testid={`ps5-lang-${opt.code}`}
-                        onClick={() => onSelectLanguage(opt.code)}
-                        className="hz-row"
-                        style={{
-                          width: "100%",
-                          padding: "20px 14px",
-                          borderLeft: active ? "3px solid #5EEAD4" : "3px solid transparent",
-                          background: active ? "rgba(94, 234, 212, 0.09)" : "transparent",
-                          color: "#FFFFFF",
-                          cursor: "pointer",
-                          textAlign: "left",
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontSize: 18, fontWeight: active ? 600 : 400 }}>{opt.nativeName}</div>
-                          <div style={{ fontSize: 13.5, color: "rgba(195, 214, 226, 0.68)", marginTop: 3 }}>
-                            {opt.name} ({opt.code})
-                          </div>
-                        </div>
-                        <span style={{ fontSize: 14, fontWeight: 600, color: active ? "#5EEAD4" : "rgba(255,255,255,0.46)" }}>
-                          {active ? "Active" : "Select"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>
+              <LanguageSettings language={language} select={onSelectLanguage}/>
             )}
 
             {section === "updates" && (
               <>
                 <SettingsSectionTitle
                   title={tr(language, "updatesTitle")}
-                  subtitle="Checks AmjadAAYD/Voltgeist releases on GitHub with SHA-256 verification and safe in-app replacement."
+                  subtitle="Checks AmjadAAYD/voltgeist releases on GitHub with SHA-256 verification and safe in-app replacement."
                 />
                 <div className="hz-hairline-list">
                   <HairlineActionRow
-                    title={updateInfo?.available ? `Release ${updateInfo.available.version} Ready` : "Current Build (V0.028)"}
+                    title={updateInfo?.available ? `Release ${updateInfo.available.version} Ready` : "Current Build (V0.029)"}
                     desc={updateInfo?.status_message || "You are running the latest installed version."}
                     cta={checkingUpdates ? "Checking..." : updateInfo?.available ? "View & Install" : "Check Now"}
                     primary={Boolean(updateInfo?.available)}
@@ -1186,12 +1180,12 @@ export function PS5SettingsView({
               <>
                 <SettingsSectionTitle
                   title="PC Mode & Virtual Drivers"
-                  subtitle="Manage the ViGEmBus virtual gamepad runtime, keyboard bindings, and controller mouse mode."
+                  subtitle={linux ? "Manage Linux uinput output, remaps and controller mouse mode." : "Manage the ViGEmBus virtual gamepad runtime, keyboard bindings, and controller mouse mode."}
                 />
                 <div className="hz-hairline-list">
                   <HairlineSwitchRow
                     title="Virtual PC Mode Runtime"
-                    desc="Apply software remaps, response curves, SOCD, and keyboard bindings via ViGEmBus."
+                    desc={linux ? "Use Linux uinput for remaps, curves and virtual controller output." : "Apply software remaps, response curves, SOCD, and keyboard bindings via ViGEmBus."}
                     checked={studioConfig.pcMode.enabled}
                     onToggle={onTogglePcMode}
                   />
@@ -1227,6 +1221,10 @@ export function PS5SettingsView({
 
             {section === "support" && (
               <>
+                <div className="hz-hairline-list">
+                  <HairlineActionRow title="Voltgeist" desc="Release downloads, guides and news" cta="Website" onClick={()=>void backend.openExternalUrl("https://voltgeist.app/")}/>
+                  <HairlineActionRow title="Voltgeist Workshop" desc="Community creations and public member directory" cta="Visit" onClick={()=>void backend.openExternalUrl("https://workshop.voltgeist.app/")}/>
+                </div>
                 <SettingsSectionTitle
                   title={tr(language, "settings_about")}
                   subtitle="Voltgeist is an independent, open-source controller studio for EasySMX, GameSir, and Generic Xbox controllers. Every change stays local until applied and verified."
@@ -1243,8 +1241,8 @@ export function PS5SettingsView({
                   />
                   <HairlineInfoRow
                     kicker="SPECIAL THANKS"
-                    title="EasySMX Kiin and Team EasySMX"
-                    desc="Special thanks to EasySMX Kiin and Team EasySMX for providing an X20 Pro and an X01 for testing."
+                    title="Kiin from Team EasySMX"
+                    desc="Special thanks to Kiin from Team EasySMX for sending a free X20 Pro controller for direct hardware testing."
                   />
                   <HairlineInfoRow
                     kicker="X10 BLUETOOTH PROTOCOL"
@@ -1268,16 +1266,16 @@ export function PS5SettingsView({
                     onClick={() => void backend.openExternalUrl("https://github.com/Tylemagne/Gopher360").catch(() => {})}
                   />
                   <HairlineActionRow
-                    title="Buy Me a Coffee (Ko-fi)"
-                    desc="Support ongoing controller protocol captures, testing hardware, and new features."
-                    cta="Open Ko-fi"
-                    onClick={() => void backend.openExternalUrl(SUPPORT_KOFI_URL).catch(() => {})}
+                    title="Voltgeist website"
+                    desc="Explore supported controllers and releases."
+                    cta="Visit Voltgeist"
+                    onClick={() => void backend.openExternalUrl(VOLTGEIST_HOME).catch(() => {})}
                   />
                   <HairlineActionRow
-                    title="EasySMX Referral Link (10% Off)"
-                    desc="Get 10% off official EasySMX controllers while supporting Voltgeist."
+                    title="EasySMX store"
+                    desc="Browse official EasySMX controllers."
                     cta="Open Store"
-                    onClick={() => void backend.openExternalUrl(SUPPORT_REFERRAL_URL).catch(() => {})}
+                    onClick={() => void backend.openExternalUrl(EASYSMX_HOME).catch(() => {})}
                   />
                 </div>
 
@@ -1356,6 +1354,22 @@ function HairlineInfoRow({
       )}
     </div>
   );
+}
+
+function DesktopPreferences(){
+  const [prefs,setPrefs]=useState<[boolean,boolean]|null>(null);
+  const [error,setError]=useState("");
+  const update=(patch:Record<string,boolean>)=>{
+    setError("");
+    void invoke<[boolean,boolean]>("desktop_preferences",patch).then(setPrefs).catch(e=>setError(String(e)));
+  };
+  useEffect(()=>{if("__TAURI_INTERNALS__" in window) update({});},[]);
+  if(!prefs) return <p>{error || "Startup and global shortcuts are available in the desktop app."}</p>;
+  return <>
+    <HairlineSwitchRow title="Start in the tray at sign-in" desc="Run Voltgeist in the background when you sign in to this computer." checked={prefs[0]} onToggle={()=>update({startup:!prefs[0]})}/>
+    <HairlineSwitchRow title="HUD shortcut" desc="Press Ctrl + Alt + O to show or hide the overlay from any game." checked={prefs[1]} onToggle={()=>update({shortcut:!prefs[1]})}/>
+    {error&&<p role="alert">{error}</p>}
+  </>;
 }
 
 function HairlineActionRow({
@@ -1536,4 +1550,46 @@ function DatabaseGlyph() {
       <path d="M4.5 12v6.5c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V12" />
     </svg>
   );
+}
+
+const greetings:Record<AppLang,string>={
+ EN:"Welcome",FR:"Bienvenue",DE:"Willkommen",ES:"Bienvenido",JA:"ようこそ",
+ AR:"مرحبًا",ZH:"欢迎",PT:"Boas-vindas",RU:"Добро пожаловать",KO:"환영합니다",
+ IT:"Benvenuto",PL:"Witaj",TR:"Hoş geldiniz"
+};
+
+function LanguageSettings({language,select}:{language:string;select:(code:AppLang)=>void}){
+ const [hover,setHover]=useState<AppLang|null>(null);
+ const [focus,setFocus]=useState<AppLang|null>(null);
+ const current=LANGUAGE_OPTIONS.find(o=>o.code===language.toUpperCase())??LANGUAGE_OPTIONS[0];
+ const sample=LANGUAGE_OPTIONS.find(o=>o.code===(hover??focus))??current;
+ return <div className="vgLanguages">
+   <h2 id="languageTitle">{tr(language,"languageTitle")}</h2>
+   <div className="languageSample" key={sample.code} dir={sample.rtl?"rtl":"ltr"} lang={sample.code.toLowerCase()}>
+    <div>{greetings[sample.code]}</div>
+    <p>{["games","studio","community","settings"].map(key=><span key={key}>{tr(sample.code,key)}</span>)}</p>
+   </div>
+   <div className="languageGrid" role="group" aria-labelledby="languageTitle"
+    onPointerLeave={()=>setHover(null)}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setFocus(null)}}
+    onKeyDown={e=>{
+     const items=Array.from(e.currentTarget.querySelectorAll("button"));
+     const i=items.indexOf(e.target as HTMLButtonElement);
+     const style=getComputedStyle(e.currentTarget);
+     const cols=style.gridTemplateColumns.split(" ").length;
+     const d=style.direction==="rtl"?-1:1;
+     const next:Record<string,number>={ArrowRight:i+d,ArrowLeft:i-d,ArrowUp:i-cols,ArrowDown:i+cols,Home:0,End:items.length-1};
+     if(i>=0&&e.key in next){e.preventDefault();e.stopPropagation();setHover(null);items[next[e.key]]?.focus()}
+    }}>
+    {LANGUAGE_OPTIONS.map(opt=>
+     <button key={opt.code} type="button" data-testid={`ps5-lang-${opt.code}`}
+      onPointerEnter={e=>{if(e.pointerType==="mouse")setHover(opt.code)}}
+      onFocus={()=>setFocus(opt.code)}
+      aria-pressed={current===opt} onClick={()=>{setHover(null);setFocus(opt.code);select(opt.code)}}>
+       <bdi lang={opt.code.toLowerCase()}>{opt.nativeName}</bdi>
+       {opt.name!==opt.nativeName&&<small lang="en">{opt.name}</small>}
+       {current===opt&&<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6" fill="none" stroke="currentColor" strokeWidth="2"/></svg>}
+     </button>)}
+   </div>
+ </div>
 }

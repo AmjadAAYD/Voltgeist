@@ -31,6 +31,13 @@ pub fn classify_pnp_instances(instance_ids: &[String]) -> Vec<DetectedUsbLink> {
     let mut links = Vec::new();
     let mut seen_vid_pid = std::collections::HashSet::new();
 
+    // Count distinct physical parents. A USB composite and its HID children
+    // describe one device, while two identical receivers remain ambiguous.
+    let parents: std::collections::HashSet<_> = instance_ids.iter()
+        .map(|s| s.to_ascii_uppercase())
+        .filter(|p| p.starts_with("USB\\VID_2DC8&PID_") && p.as_bytes().get(21) == Some(&b'\\'))
+        .filter(|p| crate::eightbitdo_hid::identity(p).is_some())
+        .collect();
     for entry in instance_ids {
         let upper = entry.to_ascii_uppercase();
 
@@ -44,6 +51,23 @@ pub fn classify_pnp_instances(instance_ids: &[String]) -> Vec<DetectedUsbLink> {
             continue;
         }
 
+        // Shared IDs, receivers and recovery interfaces are never EasySMX.
+        if upper.contains("VID_2DC8") {
+            if let Some((model, pid)) = crate::eightbitdo_hid::identity(&upper) {
+                let has_parent = parents.iter().any(|s| s.contains(&format!("PID_{pid:04X}")));
+                if has_parent && !parents.contains(&upper) { continue; }
+                if seen_vid_pid.insert(upper) {
+                    links.push(DetectedUsbLink {
+                        kind: UsbLinkKind::UsbOrDongle24G,
+                        label: voltgeist_protocol::controller_catalog().into_iter()
+                            .find(|entry| entry.id == model).map(|entry| entry.name).unwrap_or_default(),
+                        detail: format!("8BitDo interface 2DC8:{pid:04X}"),
+                        instance_id: entry.clone(),
+                    });
+                }
+            }
+            continue;
+        }
         // GameSir VID 3537 USB / 2.4 GHz 8K / GIP transports (G7 Pro 8K, G7 Pro, Cyclone 2, Tarantula Pro 8K, G7 SE)
         if upper.contains("VID_3537") && (upper.starts_with("USB\\") || upper.starts_with("HID\\")) {
             if let Some((vid, pid)) = extract_vid_pid(&upper) {
@@ -70,6 +94,19 @@ pub fn classify_pnp_instances(instance_ids: &[String]) -> Vec<DetectedUsbLink> {
             }
         }
 
+        // EasySMX X20 Pro White Flash Mode serial bootloader (VID EEEF PID 268A)
+        if upper.contains("VID_EEEF") && upper.contains("PID_268A") && upper.starts_with("USB\\") {
+            if seen_vid_pid.insert("EEEF:268A".to_string()) {
+                links.push(DetectedUsbLink {
+                    kind: UsbLinkKind::UsbOrDongle24G,
+                    label: "EasySMX X20 Pro (White Flash Mode)".into(),
+                    detail: "160x80 LCD Flash Mode USB Serial (VID EEEF PID 268A)".into(),
+                    instance_id: entry.clone(),
+                });
+            }
+            continue;
+        }
+
         // EasySMX X20 Pro 2.4 GHz receiver (VID 413D PID 2131)
         if upper.contains("VID_413D&PID_2131")
             && (upper.contains("MI_00") || upper.contains("IG_") || upper.starts_with("USB\\VID_413D&PID_2131\\"))
@@ -90,7 +127,7 @@ pub fn classify_pnp_instances(instance_ids: &[String]) -> Vec<DetectedUsbLink> {
             && (upper.contains("D10")
                 || upper.contains("VID_2345&PID_E062")
                 || upper.contains("VID_413D&PID_2133")
-                || upper.contains("VID_2DC8&PID_3109"))
+               )
         {
             let key = extract_vid_pid(&upper)
                 .map(|(v, p)| format!("D10:{v}:{p}"))
@@ -283,6 +320,7 @@ pub fn enumerate_pnp_instance_ids() -> Vec<String> {
                     || uevent.contains("XBOX")
                     || uevent.contains("GAMEPAD")
                     || uevent.contains("CONTROLLER")
+                    || vid == "2DC8"
                     || vid == "3537"
                     || vid == "413D"
                     || vid == "2345"
@@ -360,6 +398,7 @@ fn looks_like_gamepad_bt_device(instance_id: &str, friendly_name: &str) -> bool 
         || name_l.contains("dualsense")
         || name_l.contains("dualshock")
         || name_l.contains("8bitdo")
+        || id_u.contains("VID&00022DC8")
         || id_u.contains("VID&0002045E")
         || id_u.contains("VID_045E")
         || id_u.contains("VID&00023537")
@@ -577,6 +616,7 @@ pub fn read_os_bluetooth_controller_batteries() -> Vec<OsBluetoothBatteryReading
             || (scope == "device"
                 && (lower_model.contains("controller")
                     || lower_model.contains("gamepad")
+                    || lower_model.contains("8bitdo")
                     || lower_model.contains("gamesir")
                     || lower_model.contains("easysmx")
                     || lower_model.contains("xbox")));
@@ -611,6 +651,24 @@ pub fn match_os_battery_for_model(
     readings: &[OsBluetoothBatteryReading],
     model: voltgeist_protocol::ControllerModelId,
 ) -> Option<(u8, bool)> {
+    if model.is_eightbitdo() {
+        let mut matches = readings.iter().filter(|r| {
+            let name = r.friendly_name.to_ascii_lowercase();
+            let named = name.contains("8bitdo") && match model {
+                voltgeist_protocol::ControllerModelId::EightbitdoPro2 =>
+                    name.contains("pro 2") && !name.contains("wired"),
+                voltgeist_protocol::ControllerModelId::EightbitdoUltimate2c => name.contains("ultimate 2c"),
+                voltgeist_protocol::ControllerModelId::EightbitdoUltimate2Wireless => name.contains("ultimate 2 wireless"),
+                voltgeist_protocol::ControllerModelId::EightbitdoUltimate24g => name.contains("ultimate 2.4g"),
+                voltgeist_protocol::ControllerModelId::EightbitdoUltimate3Mode => name.contains("ultimate 3-mode"),
+                voltgeist_protocol::ControllerModelId::EightbitdoUltimateBt => name.contains("ultimate bluetooth"),
+                _ => false,
+            };
+            named && r.battery_pct <= 100
+        });
+        let hit = matches.next()?;
+        return matches.next().is_none().then_some((hit.battery_pct, hit.charging));
+    }
     if readings.is_empty() {
         return None;
     }
@@ -628,18 +686,15 @@ pub fn match_os_battery_for_model(
         voltgeist_protocol::ControllerModelId::D10 => &["d10", "easysmx"],
         voltgeist_protocol::ControllerModelId::Dune => &["dune", "easysmx"],
         voltgeist_protocol::ControllerModelId::GenericKeylinker => &["xpert", "easysmx", "keylinker", "98b6e"],
+
         voltgeist_protocol::ControllerModelId::GenericXinput => &["xbox", "wireless controller", "gamepad", "controller"],
+        _ => return None,
     };
     if let Some(hit) = readings.iter().find(|r| {
         let hay = format!("{} {}", r.friendly_name, r.instance_id).to_ascii_lowercase();
         want_tokens.iter().any(|t| hay.contains(t))
     }) {
         return Some((hit.battery_pct, hit.charging));
-    }
-    // Single-controller fallback: if exactly one Bluetooth gamepad battery is active on the OS,
-    // use it (many wireless gamepads expose "Xbox Wireless Controller" over Bluetooth regardless of brand).
-    if readings.len() == 1 {
-        return Some((readings[0].battery_pct, readings[0].charging));
     }
     None
 }

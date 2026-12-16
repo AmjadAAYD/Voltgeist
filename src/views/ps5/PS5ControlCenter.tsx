@@ -76,6 +76,9 @@ export function PS5ControlCenter({
   useEffect(() => {
     if (!open) return;
     void backend.getOverlayConfig().then(setHudConfig).catch(() => {});
+    if(!("__TAURI_INTERNALS__" in window))return;
+    const listener=import("@tauri-apps/api/event").then(({listen})=>listen<OverlayConfig>("overlay-config-updated",e=>setHudConfig(e.payload)));
+    return ()=>{void listener.then(stop=>stop()).catch(()=>{});};
   }, [open]);
 
   useEffect(() => {

@@ -17,7 +17,7 @@ import {
   type PlayerSlot,
 } from "../bridge";
 import { useLiveGamepad } from "../hooks/useLiveGamepad";
-import { Controller3DMini } from "./Controller3DMini";
+import { LiveSurface } from "./LiveController";
 
 interface OverlaySettingsPanelProps {
   activeSlot: PlayerSlot | null;
@@ -284,30 +284,16 @@ export function OverlaySettingsPanel({
             </div>
 
             <span style={{ color: livePad.connected ? "#34D399" : "#94A3B8", flexShrink: 0 }}>
-              {livePad.connected ? "Live input" : "Front 3D HUD"}
+              {livePad.connected ? "Live input" : "Preview"}
             </span>
           </div>
 
           {activeSlot ? (
             <>
               <div style={{ opacity: config.opacity, padding: "4px 6px" }}>
-                <Controller3DMini
-                  modelId={activeSlot.model_id}
-                  imagePath={activeSlot.image_path}
-                  showRear={false}
-                  swatchHex={activeFinish?.swatch_hex}
-                  finishLabel={activeFinish?.label}
-                  input={{
-                    lx: livePad.lx,
-                    ly: livePad.ly,
-                    rx: livePad.rx,
-                    ry: livePad.ry,
-                    lt: livePad.lt,
-                    rt: livePad.rt,
-                    pressedButtons: livePad.pressedButtons,
-                  }}
-                  tilt3d={config.tilt_3d_chassis}
-                />
+                <div className="hudModelPreview">
+                  <LiveSurface only3D model={activeSlot.model_id} finish={activeSlot.finish_id}>{null}</LiveSurface>
+                </div>
               </div>
 
               {/* Live Color Variant Switcher (syncs immediately to floating HUD Overlay) */}
@@ -548,6 +534,11 @@ export function OverlaySettingsPanel({
         </div>
       </div>
 
+      <label style={{display:"flex",justifyContent:"space-between",padding:14,fontSize:13}}>
+        Show polling rate and nominal interval
+        <input type="checkbox" checked={!!config.show_stats}
+          onChange={e=>void applyConfig({...config,show_stats:e.target.checked})}/>
+      </label>
       {/* Saved Per-Game Screen Placements */}
       <div
         style={{

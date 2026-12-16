@@ -111,7 +111,7 @@ pub fn wallpaper_cache_dir() -> PathBuf {
 }
 
 fn pool_cache_path() -> PathBuf {
-    app_data_root().join("game-art-pools-official-v5.json")
+    app_data_root().join("game-art-pools-official-v7.json")
 }
 
 /// Checks local Steam `appcache/librarycache/<appid>/<40-hex-hash>/<stem>.*` folders so modern
@@ -183,7 +183,7 @@ fn curl_bytes(url: &str, max_time_secs: u32) -> Option<Vec<u8>> {
         "--max-time",
         &max_time_secs.to_string(),
         "-H",
-        "User-Agent: Voltgeist/0.028",
+        "User-Agent: Voltgeist/0.029",
         url,
     ]);
     #[cfg(target_os = "windows")]
@@ -461,52 +461,8 @@ fn fetch_live_publisher_art(
 
     match slug {
         "genshin-impact" | "honkai-star-rail" | "zenless-zone-zero" | "honkai-impact-3rd" => {
-            let biz = match slug {
-                "genshin-impact" => "hk4e_global",
-                "honkai-star-rail" => "hkrpg_global",
-                "zenless-zone-zero" => "nap_global",
-                _ => "bh3_global",
-            };
-            if let Some(json) = curl_json(
-                "https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api/getAllGameBasicInfo?launcher_id=VYTpXlbWo8",
-                4,
-            ) {
-                if let Some(list) = json
-                    .get("data")
-                    .and_then(|d| d.get("game_info_list"))
-                    .and_then(|v| v.as_array())
-                {
-                    if let Some(game) = list.iter().find(|g| {
-                        g.get("game")
-                            .and_then(|gg| gg.get("biz"))
-                            .and_then(|b| b.as_str())
-                            == Some(biz)
-                    }) {
-                        if let Some(bgs) = game.get("backgrounds").and_then(|v| v.as_array()) {
-                            // Use ONLY the clean full-bleed official version background (never text banner icons)
-                            if let Some(u) = bgs
-                                .first()
-                                .and_then(|bg| bg.get("background"))
-                                .and_then(|b| b.get("url"))
-                                .and_then(|v| v.as_str())
-                                .filter(|s| !s.is_empty())
-                            {
-                                version_sig = Some(format!("hoyo:{biz}:{u}"));
-                                update_title = Some("Latest Official Version".into());
-                                items.push(GameWallpaperItem {
-                                    url: u.to_string(),
-                                    thumb_url: u.to_string(),
-                                    source_kind: WallpaperSourceKind::OfficialUpdate,
-                                    width: 3840,
-                                    height: 2160,
-                                    label: "Official Version Key Art".into(),
-                                    added_epoch: now,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
+            // Do not fetch HoYoPlay launcher banners: they frequently serve localized paid wish/gacha
+            // promotional banners with overlaid text. Rely on clean curated key art instead.
         }
         "valorant" => {
             // Never use valorant-api.com/v1/maps overhead map layouts as dashboard hero art.
@@ -632,9 +588,9 @@ pub fn resolve_game_art_pool(
                     .iter()
                     .find(|it| {
                         let name = it.get("name").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
-                        !name.contains("soundtrack") && !name.contains("demo") && !name.contains("artbook")
+                        crate::catalog800::normalize_title(&name) == crate::catalog800::normalize_title(clean_title) && !name.contains("soundtrack") && !name.contains("artbook")
                     })
-                    .or_else(|| items.first());
+                    ;
                 if let Some(id_num) = best.and_then(|it| it.get("id")).and_then(|v| v.as_u64()) {
                     resolved_appid = Some(id_num.to_string());
                 }
@@ -743,7 +699,7 @@ pub fn resolve_game_art_pool(
         // Secondary official store backdrop ONLY when it is clean page_bg_raw (NEVER Steam's dark washed-out
         // storepagebackground which often contains faint gameplay/stat UI screenshots).
         if let Some(bg_raw) = bg_raw_url {
-            if !bg_raw.to_ascii_lowercase().contains("storepagebackground") {
+            if bg_raw.to_ascii_lowercase().contains("page_bg_raw") {
                 official_items.push(GameWallpaperItem {
                     url: bg_raw.clone(),
                     thumb_url: bg_raw,
@@ -771,7 +727,7 @@ pub fn resolve_game_art_pool(
     let mut extra_db_items: Vec<GameWallpaperItem> = Vec::new();
     let db_cfg = crate::gamedb::load_gamedb_config();
     if db_cfg.enable_launchbox && !clean_title.is_empty() {
-        if let Some(lb) = crate::gamedb::lookup_launchbox_local(clean_title) {
+        if let Some(lb) = crate::gamedb::exact_artwork(clean_title) {
             if icon_url.is_none() {
                 icon_url = lb.cover_url.or(lb.icon_url);
             }
@@ -840,6 +796,22 @@ pub fn resolve_game_art_pool(
         }
     }
 
+    let is_blocked_promo = |w: &GameWallpaperItem| {
+        let hay = format!("{} {}", w.url, w.label).to_ascii_lowercase();
+        [
+            "hoyoverse", "mihoyo", "gebet", "gacha", "wish banner",
+            "bundle", "armory", "dead hand", "weapon skin", "gun skin",
+            "skin collection", "sticker capsule", "battle pass", "battlepass",
+            "item shop", "in-game rewards", "in-game items", "drop rush",
+            "goalentines", "rave roller", "wheels", "store sale", "dlc pack",
+            "limited-time offer", "crate", "lootbox", "cosmetic pack",
+        ]
+        .iter()
+        .any(|needle| hay.contains(needle))
+    };
+    official_items.retain(|w| !is_blocked_promo(w));
+    extra_db_items.retain(|w| !is_blocked_promo(w));
+
     let wallpapers = merge_and_cap_wallpapers(official_items, extra_db_items, MAX_WALLPAPERS_PER_GAME);
 
     let update_fingerprint = format!("{}|{}", local_fp, remote_sig_parts.join("|"));
@@ -863,6 +835,12 @@ pub fn resolve_game_art_pool(
     };
 
     if !pool.wallpapers.is_empty() || pool.icon_url.is_some() {
+        // Keep simultaneous library lookups from overwriting each other's results.
+        static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = WRITE.lock().unwrap_or_else(|e|e.into_inner());
+        if let Some(current)=fs::read(&cache_path).ok().and_then(|v|serde_json::from_slice(&v).ok()){
+            disk_cache=current;
+        }
         disk_cache.insert(cache_key, pool.clone());
         if let Ok(raw) = serde_json::to_string(&disk_cache) {
             let _ = fs::write(&cache_path, raw);
@@ -958,6 +936,10 @@ pub fn evict_lru_cache_to_budget(dir: &Path, budget_bytes: u64, protect_filename
 /// Reads an artwork URL from the 500 MB local LRU disk cache (downloading & caching with magic-byte
 /// validation on cache miss) and returns a `data:image/...;base64,...` URI for instant WebView rendering.
 pub fn cache_and_read_artwork_data_uri(url: &str) -> Result<String, String> {
+    read_picture(url,false)
+}
+
+pub fn read_picture(url:&str,cache_only:bool)->Result<String,String>{
     if let Some(local_raw) = url.strip_prefix("file:///") {
         let local_path = if cfg!(target_os = "windows") {
             PathBuf::from(local_raw.replace('/', "\\"))
@@ -990,6 +972,7 @@ pub fn cache_and_read_artwork_data_uri(url: &str) -> Result<String, String> {
         }
     }
 
+    if cache_only {return Err("Wallpaper is not cached".into());}
     // Download & validate magic bytes (max 14 MiB safety cap per single image)
     let bytes = curl_bytes(url, 10).ok_or_else(|| "Failed to download artwork image".to_string())?;
     if bytes.len() > 14 * 1024 * 1024 {

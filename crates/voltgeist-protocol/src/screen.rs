@@ -447,22 +447,23 @@ pub fn is_supported_screen_flash(flash_id: u32) -> bool {
 }
 
 pub fn probe_screen_com_ports(pnp_ids: &[String]) -> ScreenComProbeResult {
-    let mut ports = Vec::new();
+    let mut matched_pnp = false;
     for id in pnp_ids {
         let upper = id.to_ascii_uppercase();
         if upper.contains("VID_EEEF") && upper.contains("PID_268A") {
-            ports.push(id.clone());
+            matched_pnp = true;
+            break;
         }
     }
-    let ready = !ports.is_empty();
-    let hint = if ready {
-        "X20 Pro White Flash Mode (VID_EEEF&PID_268A) detected and ready for transfer.".into()
+    // Raw PnP instance IDs cannot be opened as serial COM ports directly; wait for an active COMx binding.
+    let hint = if matched_pnp {
+        "X20 Pro White Flash Mode USB device detected (VID_EEEF&PID_268A), waiting for Windows COM port assignment (wait 3s or check USB Serial driver).".into()
     } else {
         "Power off X20 Pro, hold M, plug USB until white light turns on (VID_EEEF&PID_268A).".into()
     };
     ScreenComProbeResult {
-        detected_ports: ports,
-        white_flash_ready: ready,
+        detected_ports: Vec::new(),
+        white_flash_ready: false,
         hint,
     }
 }
@@ -506,5 +507,13 @@ mod tests {
         fake_reply[1..5].copy_from_slice(&screen_crc32(&check).to_le_bytes());
         assert_eq!(identify_screen_chip(&req, &fake_reply), Some(SCREEN_X20_PRO_MAGIC));
         assert!(is_supported_screen_flash(0x5E4017));
+    }
+
+    #[test]
+    fn pnp_probe_does_not_mark_raw_usb_id_as_openable_com_port() {
+        let probe = probe_screen_com_ports(&["USB\\VID_EEEF&PID_268A\\0001".to_string()]);
+        assert!(!probe.white_flash_ready);
+        assert!(probe.detected_ports.is_empty());
+        assert!(probe.hint.contains("VID_EEEF&PID_268A"));
     }
 }

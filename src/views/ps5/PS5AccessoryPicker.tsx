@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import {LiveSurface} from "../../components/LiveController";
+import {linux} from "../../lib/platform";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   backend,
   type ConnectionMode,
@@ -22,7 +24,8 @@ interface PS5AccessoryPickerProps {
     slotIndex: number,
     modelId: ControllerModelId,
     connection: ConnectionMode,
-    enterStudio?: boolean
+    enterStudio?: boolean,
+    finishId?: string
   ) => void;
   onClose: () => void;
 }
@@ -38,6 +41,7 @@ const EASYSMX_ORDERED_MODELS: ControllerModelId[] = [
   "x20_pro",
   "x20",
   "x05_pro",
+  "x01",
   "x10",
   "d10",
   "x15",
@@ -54,11 +58,21 @@ const GAMESIR_ORDERED_MODELS: ControllerModelId[] = [
 
 const GENERIC_ORDERED_MODELS: ControllerModelId[] = [
   "generic_xinput",
+  "generic_keylinker",
 ];
 
-type BrandKey = "easysmx" | "gamesir" | "generic";
+import {eightbitdoIds} from "../../lib/eightbitdoModels";
+type BrandKey = "eightbitdo" | "easysmx" | "gamesir" | "generic";
+
+// Bare transparent renders are used consistently across picker cards and hero views.
+const catalogPhotos: Partial<Record<ControllerModelId, string>> = {};
 
 function getModelPlatforms(modelId: ControllerModelId): string[] {
+  if (modelId === "x01") return ["PC"];
+  if (modelId === "eightbitdo_ultimate_3mode") return ["Xbox", "PC", "Android"];
+  if (modelId === "eightbitdo_ultimate_bt") return ["Switch", "PC"];
+  if (modelId === "eightbitdo_pro_2") return ["PC", "Switch", "Android", "iOS"];
+  if (modelId.startsWith("eightbitdo_")) return ["PC", "Android"];
   const gs = getGameSirModelSpec(modelId);
   if (gs) return gs.platforms;
   if (modelId === "generic_xinput") {
@@ -71,6 +85,9 @@ function getModelPlatforms(modelId: ControllerModelId): string[] {
 }
 
 function getModelWallpaperPath(modelId: ControllerModelId): string {
+  if(modelId==="generic_keylinker") return "";
+  if(modelId==="x01") return "/controllers/x20/wallpaper.webp";
+  if(modelId.startsWith("eightbitdo_"))return "/brands/8bitdo-wallpaper.svg";
   if (modelId === "generic_xinput") {
     return "/controllers/xbox_series_x/wallpaper.webp";
   }
@@ -78,6 +95,7 @@ function getModelWallpaperPath(modelId: ControllerModelId): string {
 }
 
 function getModelAuraColor(modelId: ControllerModelId): string {
+  if(modelId.startsWith("eightbitdo_")) return "rgba(220,38,38,0.28)";
   switch (modelId) {
     case "dune":
       return "rgba(245, 178, 38, 0.30)";
@@ -121,13 +139,15 @@ export function PS5AccessoryPicker({
   const [hoveredBrand, setHoveredBrand] = useState<BrandKey | null>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [finishIdx, setFinishIdx] = useState(0);
+  const scanId = useRef(0);
+  const [showDetail, setShowDetail] = useState(false);
   const [viewSide, setViewSide] = useState<"front" | "rear">("front");
   const [stage, setStage] = useState<"browse" | "scanning" | "found" | "none">("browse");
   const [detected, setDetected] = useState<DetectedDevice[]>([]);
   const [btHint, setBtHint] = useState<string | null>(null);
 
   const orderedIds =
-    selectedBrand === "gamesir"
+    selectedBrand === "eightbitdo" ? eightbitdoIds : selectedBrand === "gamesir"
       ? GAMESIR_ORDERED_MODELS
       : selectedBrand === "generic"
         ? GENERIC_ORDERED_MODELS
@@ -192,18 +212,32 @@ export function PS5AccessoryPicker({
   const activeModel = models[selectedIdx] ?? models[0];
   const finishes = activeModel.finishes.length > 0 ? activeModel.finishes : [];
   const activeFinish = finishes[finishIdx % Math.max(1, finishes.length)] ?? null;
-  const frontImage = activeFinish?.front_image ?? activeModel.image_path;
+  const catalogPhoto = !activeFinish && catalogPhotos[activeModel.id];
+  const frontImage = activeFinish?.front_image ?? catalogPhotos[activeModel.id] ?? activeModel.image_path;
   const rearImage = activeFinish?.rear_image ?? activeModel.rear_image_path ?? frontImage;
   const heroImage = viewSide === "rear" ? rearImage : frontImage;
 
+  const isEight = selectedBrand === "eightbitdo";
+  const isJade = activeModel.id === "eightbitdo_ultimate_3mode" && activeFinish?.label === "Jade";
+  const multiView=Boolean(catalogPhotos[activeModel.id]);
+  const detail = (isJade || multiView) && showDetail;
+  const studioImage = multiView ? (detail ? "/controllers/"+activeModel.id+"/bottom-full.webp" : heroImage) : detail ? "/controllers/eightbitdo_ultimate_3mode/jade-detail.jpg" : heroImage;
+
   useEffect(() => {
+    // A late scan must never populate a different model or reopen a dismissed scan.
+    return () => { scanId.current++; };
+  }, [activeModel.id]);
+
+  useEffect(() => {
+    setShowDetail(false);
     setFinishIdx(0);
     setViewSide("front");
-  }, [selectedIdx]);
+  }, [selectedBrand, selectedIdx]);
 
   useEscapeLayer(true, () => {
     if (stage !== "browse") {
       playCue("back");
+      scanId.current++;
       setStage("browse");
     } else if (selectedBrand !== null) {
       playCue("back");
@@ -226,7 +260,7 @@ export function PS5AccessoryPicker({
         e.preventDefault();
         playCue("nav");
         setSelectedIdx((i) => (i + 1) % models.length);
-      } else if (e.key === "Enter") {
+      } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         void startOrbitalScan();
       }
@@ -236,12 +270,29 @@ export function PS5AccessoryPicker({
   }, [stage, selectedBrand, models.length, activeModel.id]);
 
   async function startOrbitalScan() {
+    if (activeModel.id==="x01") {
+      assignWithSelectedFinish("usb_wired",true);
+      return;
+    }
     playCue("enter");
     setStage("scanning");
     setDetected([]);
     setBtHint(null);
 
     const minDelay = new Promise<void>((resolve) => window.setTimeout(resolve, 1450));
+    const request = ++scanId.current;
+    if (isEight) {
+      const [, candidate] = await Promise.all([minDelay, backend.eightBitDoCandidate(slotIndex).catch(() => null)]);
+      if (request !== scanId.current) return;
+      if (candidate === activeModel.id) {
+        setDetected([{name: activeModel.name, detail: linux ? "Live Linux gamepad · matching device ID" : "Possible USB match · One live XInput slot", connection: "virtual_bridge", matched: true}]);
+        setStage("found");
+        playCue("success");
+      } else {
+        setStage("none");
+      }
+      return;
+    }
     const hwPromise = backend
       .scanLiveHardware()
       .catch((): LiveHardwareReport => ({
@@ -253,10 +304,12 @@ export function PS5AccessoryPicker({
       }));
 
     const [, hw] = await Promise.all([minDelay, hwPromise]);
+    if (request !== scanId.current) return;
     const items: DetectedDevice[] = [];
     const modelLower = activeModel.name.toLowerCase();
 
     for (const ble of hw.ble_devices) {
+      if (!ble.present) continue;
       const lower = ble.name.toLowerCase();
       const isKrly = ble.config_service_uuid?.toLowerCase() === "0000ff00-0000-1000-8000-00805f9b34fb";
       const matched =
@@ -274,8 +327,9 @@ export function PS5AccessoryPicker({
 
     for (const usb of hw.usb_links) {
       const up = usb.instance_id.toUpperCase();
+      if (up.includes("VID_2DC8")) continue;
       const isDongle = up.includes("2131");
-      const isD10Link = up.includes("2345&PID_E062") || up.includes("D10") || up.includes("2133") || up.includes("3109");
+      const isD10Link = up.includes("2345&PID_E062") || up.includes("D10") || up.includes("2133");
       const isGameSirLink = up.includes("VID_3537");
       items.push({
         name:
@@ -300,7 +354,7 @@ export function PS5AccessoryPicker({
         matched:
           (isDongle && (activeModel.id === "x20_pro" || activeModel.id === "x20" || activeModel.id === "dune")) ||
           (isD10Link && activeModel.id === "d10") ||
-          (isGameSirLink && activeModel.id.startsWith("gamesir_")),
+          (isGameSirLink && activeModel.id.startsWith("gamesir_") && usb.label.toLowerCase() === modelLower),
       });
     }
 
@@ -327,7 +381,7 @@ export function PS5AccessoryPicker({
   }
 
   const preferredConn: ConnectionMode =
-    detected[0]?.connection ??
+    activeModel.id==="x01" ? "usb_wired" : selectedBrand==="eightbitdo" ? "virtual_bridge" : detected[0]?.connection ??
     (activeModel.id === "x10"
       ? "bluetooth_ble"
       : activeModel.id === "gamesir_g7_se"
@@ -350,13 +404,7 @@ export function PS5AccessoryPicker({
     conn: ConnectionMode,
     enterStudio?: boolean
   ) => {
-    const chosenFinishId = activeFinish?.id ?? null;
-    onAssign(slotIndex, activeModel.id, conn, enterStudio);
-    if (chosenFinishId && chosenFinishId !== "native") {
-      window.setTimeout(() => {
-        void backend.setSlotFinish(slotIndex, chosenFinishId).catch(() => {});
-      }, 120);
-    }
+    onAssign(slotIndex,activeModel.id,conn,enterStudio,activeFinish?.id);
   };
 
   const content = (
@@ -383,6 +431,7 @@ export function PS5AccessoryPicker({
             [
               { key: "easysmx" as BrandKey, src: "/brands/easysmx-wallpaper.webp" },
               { key: "gamesir" as BrandKey, src: "/brands/gamesir-wallpaper.webp" },
+              { key: "eightbitdo" as BrandKey, src: "/brands/8bitdo-wallpaper.svg" },
               { key: "generic" as BrandKey, src: "/brands/xbox-wallpaper.webp" },
             ]
           ).map((layer) => {
@@ -410,7 +459,10 @@ export function PS5AccessoryPicker({
           })}
         </>
       ) : (
-        <div
+        <AnimatePresence>
+        <motion.div key={activeModel.id}
+          initial={{opacity:0,scale:1.03}} animate={{opacity:.98,scale:1}} exit={{opacity:0}}
+          transition={{duration:.43,ease:"easeOut"}}
           data-testid={`picker-model-wallpaper-${activeModel.id}`}
           style={{
             position: "absolute",
@@ -424,6 +476,7 @@ export function PS5AccessoryPicker({
             zIndex: 0,
           }}
         />
+        </AnimatePresence>
       )}
       {/* Subtle Brand or Per-Controller Atmospheric Accent Wave */}
       <div
@@ -497,7 +550,7 @@ export function PS5AccessoryPicker({
               : stage === "browse"
                 ? selectedBrand === "generic"
                   ? "Xbox & Standard PC Controllers"
-                  : `Choose Your ${selectedBrand === "gamesir" ? "GameSir" : "EasySMX"} Controller`
+                  : `Choose Your ${selectedBrand === "eightbitdo" ? "8BitDo" : selectedBrand === "gamesir" ? "GameSir" : "EasySMX"} Controller`
                 : "Scanning Nearby Hardware"}
           </span>
           <span
@@ -509,6 +562,7 @@ export function PS5AccessoryPicker({
           >
             Player {slotIndex}
           </span>
+          {selectedBrand==="gamesir"&&stage==="browse"&&<NovaControls/>}
         </div>
 
         <motion.button
@@ -518,7 +572,7 @@ export function PS5AccessoryPicker({
           data-testid="ps5-picker-close"
           onClick={() => {
             playCue("back");
-            if (stage !== "browse") setStage("browse");
+            if (stage !== "browse") { scanId.current++; setStage("browse"); }
             else if (selectedBrand !== null) {
               setSelectedBrand(null);
               setSelectedIdx(0);
@@ -560,7 +614,7 @@ export function PS5AccessoryPicker({
           >
             <div style={{ textAlign: "center" }}>
               <h1 style={{ fontFamily: "var(--font-display)", fontSize: 34, fontWeight: 300, color: "#FFFFFF", letterSpacing: "-0.02em", margin: 0 }}>
-                Select Controller Brand
+                {tr(language,"brand")}
               </h1>
               <div style={{ marginTop: 8, fontSize: 14.5, color: "rgba(226, 236, 250, 0.78)" }}>
                 Choose a brand to explore its hardware lineup and native drivers.
@@ -570,8 +624,8 @@ export function PS5AccessoryPicker({
             <div
               style={{
                 display: "grid",
-                gridTemplateColumns: "repeat(3, minmax(240px, 300px))",
-                gap: 26,
+                width:"min(100%,1160px)", gridTemplateColumns: "repeat(4,minmax(0,1fr))",
+                gap: "clamp(10px,1.4vw,24px)",
                 justifyContent: "center",
               }}
             >
@@ -592,6 +646,14 @@ export function PS5AccessoryPicker({
                     sub: "5 Native Controllers · VID 0x3537 HID up to 8000 Hz",
                     glow: "rgba(220, 38, 38, 0.32)",
                     rim: "rgba(252, 165, 165, 0.24)",
+                  },
+                  {
+                    key:"eightbitdo" as BrandKey,
+                    name:"8BitDo",
+                    logo:"/brands/8bitdo-logo.png",
+                    sub:"6 models · Native HID + PC Mode",
+                    glow:"rgba(220,38,38,.28)",
+                    rim:"rgba(226,223,215,.28)",
                   },
                   {
                     key: "generic" as BrandKey,
@@ -628,7 +690,7 @@ export function PS5AccessoryPicker({
                     position: "relative",
                     overflow: "hidden",
                     aspectRatio: "1 / 1",
-                    padding: "28px 22px",
+                    padding: "clamp(12px,1.3vw,22px)", minWidth:0, minHeight: 205,
                     borderRadius: 28,
                     background: isHover
                       ? `linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(16, 20, 32, 0.66) 52%, rgba(8, 11, 20, 0.84) 100%)`
@@ -682,7 +744,7 @@ export function PS5AccessoryPicker({
                           maxWidth: brand.key === "gamesir" ? "84%" : "58%",
                           maxHeight: 112,
                           objectFit: "contain",
-                          filter: "drop-shadow(0 14px 28px rgba(0, 0, 0, 0.65))",
+                          filter: brand.key==="eightbitdo"?"brightness(0) invert(1)":"drop-shadow(0 14px 28px rgba(0, 0, 0, 0.65))",
                         }}
                       />
                     ) : (
@@ -760,21 +822,23 @@ export function PS5AccessoryPicker({
           <>
           {stage === "browse" ? (
             <motion.div
-              key={`browse-${activeModel.id}`}
+              className="vg-browse"
+              key={`browse-${selectedBrand}`}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              transition={{ duration: 0.46, ease: [0.22, 1, 0.36, 1] }}
               style={{
                 flex: 1,
                 minHeight: 0,
                 display: "grid",
-                gridTemplateColumns: "1.28fr 0.92fr",
+                gridTemplateColumns: "minmax(0,1.28fr) minmax(0,.92fr)",
+                gridTemplateRows: "minmax(0,1fr)",
                 gap: 44,
                 alignItems: "center",
               }}
             >
               {/* Left Full-Scale Illuminated Hardware Pedestal */}
-              <div
+              <div className="vg-pedestal"
                 style={{
                   position: "relative",
                   display: "flex",
@@ -785,6 +849,7 @@ export function PS5AccessoryPicker({
                 }}
               >
                 {/* Atmospheric animated radial floor beam + subtle orbital ring */}
+                {isJade || catalogPhoto ? <div aria-hidden="true" className="vg-jade-light" /> : <>
                 <motion.div
                   key={`aura-${activeModel.id}`}
                   animate={{ scale: [0.96, 1.06, 0.96], opacity: [0.65, 0.95, 0.65] }}
@@ -812,25 +877,31 @@ export function PS5AccessoryPicker({
                   }}
                 />
 
-                <motion.img
-                  key={heroImage}
-                  src={heroImage}
-                  alt={activeModel.name}
-                  initial={{ opacity: 0, scale: 0.94, y: 10 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={{ type: "spring", stiffness: 280, damping: 24 }}
+                </>}
+                <AnimatePresence mode="popLayout" initial={false}>
+                <LiveSurface model={detail?"":activeModel.id} finish={activeFinish?.id} rear={viewSide==="rear"} flat picker><motion.img
+                  key={studioImage}
+                  data-testid="picker-art"
+                  className={!multiView && (detail || catalogPhoto) ? "vg-gallery-photo" : undefined}
+                  exit={{ opacity: 0, scale: .965, x: -24, transition: {duration:.21} }}
+                  src={studioImage}
+                  alt={detail && !multiView ? "8BitDo Ultimate 3-Mode Jade button close-up" : activeModel.name}
+                  initial={{ opacity: 0, scale: 0.967, x: 35 }}
+                  animate={{ opacity: 1, scale: 1, x: 0 }}
+                  transition={{ duration: .42, ease: [.2,.7,.23,1] }}
                   style={{
                     position: "relative",
                     zIndex: 2,
-                    width: "min(760px, 99%)",
+                    width: multiView ? "min(420px, 90%)" : "min(760px, 99%)",
                     maxHeight: "min(510px, 50vh)",
                     objectFit: "contain",
-                    filter: "drop-shadow(0 32px 54px rgba(0, 0, 0, 0.78))",
+                    filter: isJade ? "drop-shadow(0 14px 16px rgba(0,0,0,.46))" : "drop-shadow(0 32px 54px rgba(0, 0, 0, 0.78))",
                   }}
                 />
 
+                </LiveSurface></AnimatePresence>
                 {/* Angle & Colorway Controls Dock */}
-                <div
+                <div className="vg-finishes"
                   style={{
                     position: "relative",
                     zIndex: 3,
@@ -841,7 +912,26 @@ export function PS5AccessoryPicker({
                     gap: 8,
                   }}
                 >
-                  <button
+                  {multiView ? (
+                    <div className="vg-jade-angles" role="group" aria-label="Controller views">
+                      {["Front","Top","Bottom"].map(angle=><button key={angle} type="button"
+                        aria-pressed={detail ? angle==="Bottom" : angle===(viewSide==="front"?"Front":"Top")}
+                        onClick={()=>{playCue("nav");setShowDetail(angle==="Bottom");setViewSide(angle==="Top"?"rear":"front")}}>
+                        {angle}</button>)}
+                    </div>
+                  ) : isJade ? (
+                    <div className="vg-jade-angles" role="group" aria-label="Jade views">
+                      {(["Front", "Rear", "Close-up"] as const).map(angle => (
+                        <button key={angle} type="button"
+                          aria-pressed={detail ? angle === "Close-up" : angle.toLowerCase() === viewSide}
+                          onClick={() => {
+                            playCue("nav");
+                            setShowDetail(angle === "Close-up");
+                            setViewSide(angle === "Rear" ? "rear" : "front");
+                          }}>{angle}</button>
+                      ))}
+                    </div>
+                  ) : (!isEight || finishes.length > 0) && <button
                     type="button"
                     onClick={() => {
                       playCue("nav");
@@ -850,8 +940,8 @@ export function PS5AccessoryPicker({
                     className="ps5-frosted-pill"
                     style={{ height: 34, padding: "0 16px", fontSize: 12 }}
                   >
-                    {viewSide === "front" ? "Inspect Rear Paddles" : "Inspect Front Face"}
-                  </button>
+                    {viewSide === "front" ? (activeModel.macro_slots.length?"Inspect Rear Paddles":"Show Rear") : "Inspect Front Face"}
+                  </button>}
 
                   {finishes.length > 1 &&
                     finishes.map((fin, idx) => {
@@ -888,7 +978,11 @@ export function PS5AccessoryPicker({
                 style={{
                   display: "flex",
                   flexDirection: "column",
-                  gap: 18,
+                  gap: "clamp(8px,1.5vh,18px)",
+                  maxHeight: "100%",
+                  minHeight: 0,
+                  overflowY:"auto",
+                  paddingInlineEnd:6,
                   paddingLeft: 18,
                   borderLeft: "1px solid rgba(255, 255, 255, 0.11)",
                 }}
@@ -908,7 +1002,7 @@ export function PS5AccessoryPicker({
                   <h1
                     style={{
                       fontFamily: "var(--font-display)",
-                      fontSize: 44,
+                      fontSize: "clamp(24px,min(3vw,4.9vh),44px)",
                       fontWeight: 300,
                       color: "#FFFFFF",
                       letterSpacing: "-0.025em",
@@ -956,8 +1050,25 @@ export function PS5AccessoryPicker({
                           : activeModel.keylinker_capable
                             ? "USB Wired · 2.4 GHz Receiver · Bluetooth LE"
                             : "USB Wired · 2.4 GHz Receiver (Auto PC Mode)";
+                    if(activeModel.id==="generic_keylinker") return [
+                      {k:"Input",v:"Compatible BLE devices"},
+                      {k:"Artwork",v:"Illustrative X20 layout"},
+                      {k:"Onboard settings",v:"Requires a matching capability probe"}
+                    ];
+                    if(activeModel.id==="x01") return [
+                      {k:"Input",v:linux?"USB wired · Linux evdev":"USB wired · Windows XInput"},
+                      {k:"Extra buttons",v:linux?"Standard controls only":"M and M1 to M4 · Requires extension"},
+                      {k:"Profiles",v:"Local PC Mode only"},
+                      {k:"Firmware",v:"No flashing or driver replacement"},
+                    ];
+                    if(selectedBrand==="eightbitdo")return [
+                      {k:"Input",v:linux?"Linux evdev + hidraw":"Windows XInput + HID"},
+                      {k:"Profiles",v:activeModel.native_supported?"Device settings + PC Mode":"Local PC Mode profiles"},
+                      {k:"Controls",v:activeModel.macro_slots.length?`${activeModel.macro_slots.join(" / ")} · ${activeModel.motor_count}M`:"Standard controls"},
+                      {k:"Onboard settings",v:activeModel.native_supported?"Model-specific controls":"Local profiles only"}
+                    ];
                     return [
-                      { k: gsSpec ? "Extra Buttons" : "Rear Paddles", v: `${activeModel.macro_slots.length} Slots (${activeModel.macro_slots.join(", ")})` },
+                      { k: gsSpec ? "Extra Buttons" : "Rear Paddles", v: !activeModel.macro_slots.length ? "None reported" : `${activeModel.macro_slots.length} Slots (${activeModel.macro_slots.join(", ")})` },
                       { k: "Haptic Motors", v: motorVal },
                       { k: "Lighting & RGB", v: rgbVal },
                       { k: "Front Display", v: activeModel.has_screen ? "160x80 Color LCD Panel" : gsSpec?.hasNfc ? "Switch NFC + Rotating ABXY" : "Not Equipped" },
@@ -965,7 +1076,7 @@ export function PS5AccessoryPicker({
                       { k: "Supported Transports", v: transportVal },
                     ];
                   })().map((spec) => (
-                    <div key={spec.k} className="hz-row" style={{ padding: "11px 4px" }}>
+                    <div key={spec.k} className="hz-row" style={{ padding: "clamp(4px,.9vh,11px) 4px" }}>
                       <span style={{ fontSize: 13, color: "rgba(192, 210, 238, 0.68)", fontWeight: 500 }}>
                         {spec.k}
                       </span>
@@ -985,7 +1096,7 @@ export function PS5AccessoryPicker({
                     className="ps5-frosted-pill-primary"
                     style={{ flex: 1, height: 48, fontSize: 14.5 }}
                   >
-                    Pair &amp; Scan Hardware
+                    {activeModel.id==="x01" ? "Set up X01" : isEight ? "Check connection" : tr(language,"pair")}
                   </button>
                   <button
                     type="button"
@@ -994,7 +1105,7 @@ export function PS5AccessoryPicker({
                     className="ps5-frosted-pill"
                     style={{ height: 48, padding: "0 24px", fontSize: 13.5 }}
                   >
-                    Assign Offline
+                    {tr(language,"assign")}
                   </button>
                 </div>
               </div>
@@ -1114,11 +1225,15 @@ export function PS5AccessoryPicker({
                     {stage === "scanning"
                       ? `Searching for ${activeModel.name}...`
                       : stage === "found"
-                        ? "Detected Hardware Ready"
+                        ? isEight ? "Possible controller match" : "Available connections"
                         : `No Live ${activeModel.name} Detected`}
                   </div>
                   <div style={{ fontSize: 12.5, color: "rgba(195, 212, 238, 0.74)", maxWidth: 420 }}>
-                    {stage === "scanning"
+                    {isEight
+                      ? stage === "scanning" ? (linux?"Checking the selected Linux gamepad…":"Checking USB identity and live XInput slots...")
+                        : stage === "found" ? "Confirm the controller before opening your local PC Mode profile."
+                        : "A receiver alone cannot confirm your controller. You can assign a model manually."
+                      : stage === "scanning"
                       ? "Probing KeyLinker BLE, X10 KRLY BLE GATT, 2.4 GHz wireless dongles, and Direct USB links"
                       : stage === "found"
                         ? !activeModel.native_supported
@@ -1131,11 +1246,14 @@ export function PS5AccessoryPicker({
 
                   {/* Multi-Bus Active Probe Status Line (Clean PS5 indicators, zero pill outlines) */}
                   <div style={{ display: "flex", gap: 16, marginTop: 6, flexWrap: "wrap", justifyContent: "center" }}>
-                    {[
+                    {(isEight ? [
+                      { label: "USB identity", color: "#E2DFD7" },
+                      { label: "XInput", color: "#E2DFD7" },
+                    ] : [
                       { label: "Bluetooth LE GATT", color: "#38BDF8" },
                       { label: "2.4 GHz Receiver", color: "#34D399" },
                       { label: "USB Direct Link", color: "#E2E8F0" },
-                    ].map((bus) => (
+                    ]).map((bus) => (
                       <span
                         key={bus.label}
                         style={{
@@ -1234,7 +1352,7 @@ export function PS5AccessoryPicker({
                           </div>
                         </div>
                         <span className="ps5-chip-active" style={{ height: 28, fontSize: 11 }}>
-                          Pair -&gt;
+                          {isEight ? "Confirm" : "Pair →"}
                         </span>
                       </button>
                     ))}
@@ -1255,7 +1373,7 @@ export function PS5AccessoryPicker({
                         lineHeight: 1.55,
                       }}
                     >
-                      No live USB, 2.4 GHz, or Bluetooth controller responded right now. You can open Bluetooth Pairing settings, scan again, or assign <strong>{activeModel.name}</strong> offline to build setups immediately.
+                      {isEight && linux ? "No matching gamepad ID for this player. Check permissions and connection mode, or assign manually to test input." : isEight ? "No unique match. Connect one controller in XInput mode and try again. Some models require manual assignment." : <>No live USB, 2.4 GHz, or Bluetooth controller responded right now. You can open Bluetooth Pairing settings, scan again, or assign <strong>{activeModel.name}</strong> offline to build setups immediately.</>}
                     </div>
                     {btHint && (
                       <div style={{ fontSize: 12, color: "#93C5FD" }}>{btHint}</div>
@@ -1291,7 +1409,7 @@ export function PS5AccessoryPicker({
                     className="ps5-frosted-pill-primary"
                     style={{ height: 38, padding: "0 18px", fontSize: 12.5, marginLeft: "auto" }}
                   >
-                    Assign &amp; Open Studio
+                    {isEight ? "Assign manually" : "Assign & Open Studio"}
                   </button>
                 </div>
               </div>
@@ -1302,7 +1420,7 @@ export function PS5AccessoryPicker({
         <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10, flexShrink: 0 }}>
           <div
             style={{
-              width: "100%",
+              width: models.length===1?"min(255px,100%)":"100%",
               display: "grid",
               gridTemplateColumns: `repeat(${models.length}, minmax(0, 1fr))`,
               gap: 14,
@@ -1311,7 +1429,7 @@ export function PS5AccessoryPicker({
           >
             {models.map((m, idx) => {
               const focused = idx === selectedIdx;
-              const sub = m.has_screen
+              const sub = m.id==="x01" ? "Wired · PC Mode" : selectedBrand==="eightbitdo" ? (m.native_supported ? (m.id === "eightbitdo_ultimate_2_wireless" ? "Native HID · V2" : "Native HID · V1") : "PC Mode") : m.has_screen
                 ? `${m.macro_slots.length} paddles · LCD`
                 : `${m.macro_slots.length} paddles · ${m.motor_count}M`;
               return (
@@ -1324,14 +1442,14 @@ export function PS5AccessoryPicker({
                   onClick={() => {
                     playCue("nav");
                     setSelectedIdx(idx);
-                    if (stage !== "browse") setStage("browse");
+                    if (stage !== "browse") { scanId.current++; setStage("browse"); }
                   }}
                   style={{
-                    height: 146,
+                    height: "clamp(90px,15.3vh,146px)",
                     padding: "6px 8px 8px",
                     borderRadius: 18,
                     background: focused
-                      ? selectedBrand === "gamesir"
+                      ? selectedBrand === "gamesir" || selectedBrand === "eightbitdo"
                         ? "linear-gradient(155deg, rgba(255, 255, 255, 0.17) 0%, rgba(220, 38, 38, 0.20) 58%, rgba(16, 12, 18, 0.72) 100%)"
                         : "linear-gradient(155deg, rgba(255, 255, 255, 0.17) 0%, rgba(245, 158, 11, 0.20) 58%, rgba(18, 16, 12, 0.72) 100%)"
                       : "linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(10, 14, 24, 0.56) 100%)",
@@ -1339,7 +1457,7 @@ export function PS5AccessoryPicker({
                       ? "1.5px solid rgba(255, 255, 255, 0.94)"
                       : "1px solid rgba(255, 255, 255, 0.10)",
                     boxShadow: focused
-                      ? selectedBrand === "gamesir"
+                      ? selectedBrand === "gamesir" || selectedBrand === "eightbitdo"
                         ? "0 0 30px rgba(220, 38, 38, 0.30), 0 14px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.34)"
                         : "0 0 30px rgba(245, 158, 11, 0.28), 0 14px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.34)"
                       : "inset 0 1px 0 rgba(255, 255, 255, 0.08)",
@@ -1353,10 +1471,11 @@ export function PS5AccessoryPicker({
                   }}
                 >
                   <img
-                    src={m.image_path}
+                    src={m.id==="generic_keylinker"?"/controllers/generic-pad.svg":catalogPhotos[m.id] ?? m.image_path}
                     alt={m.name}
                     style={{
-                      height: 96,
+                      borderRadius: catalogPhotos[m.id] ? 8 : 0,
+                      height: "clamp(43px,calc(15.3vh - 50px),96px)",
                       maxWidth: "96%",
                       objectFit: "contain",
                       filter: focused ? "drop-shadow(0 8px 16px rgba(0,0,0,0.65))" : "opacity(0.88)",
@@ -1371,7 +1490,7 @@ export function PS5AccessoryPicker({
                         whiteSpace: "nowrap",
                       }}
                     >
-                      {m.name.replace(/^(EasySMX|GameSir)\s+/i, "")}
+                      {m.name.replace(/^(EasySMX|GameSir|8BitDo)\s+/i, "")}
                     </div>
                     <div style={{ fontSize: 10, color: focused ? "#BFDBFE" : "rgba(182, 204, 238, 0.52)", marginTop: 2 }}>
                       {sub}
@@ -1382,7 +1501,7 @@ export function PS5AccessoryPicker({
             })}
           </div>
           <div style={{ fontSize: 11, color: "rgba(186, 206, 238, 0.55)", letterSpacing: "0.02em" }}>
-            Use Left / Right arrows to browse {selectedBrand === "gamesir" ? "GameSir" : "EasySMX"} hardware · Press Enter to Pair &amp; Scan
+            Use Left / Right arrows to browse {selectedBrand === "eightbitdo" ? "8BitDo" : selectedBrand === "gamesir" ? "GameSir" : selectedBrand==="generic"?"Xbox":"EasySMX"} hardware · {activeModel.id==="x01" ? "Select the USB input in Studio" : isEight ? "Check connection to look for a live input" : "Press Enter to Pair & Scan"}
           </div>
         </div>
           </>
@@ -1392,4 +1511,30 @@ export function PS5AccessoryPicker({
   );
 
   return typeof document !== "undefined" ? createPortal(content, document.body) : content;
+}
+
+function NovaControls(){
+ const dialog=useRef<HTMLDialogElement>(null);
+ const [supernova,setSuper]=useState(false);
+ const [levels,setLevels]=useState<number[]|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [status,setStatus]=useState("");
+ async function access(write:boolean){
+   setBusy(true);
+   try{setLevels(await backend.novaVibration(supernova,write?levels:null));setStatus(write?"Saved and verified":"Current motor levels");}
+   catch(e){setStatus(String(e));setLevels(null)}
+   finally{setBusy(false)}
+ }
+ return <><button type="button" className="ps5-chip" onClick={()=>{setLevels(null);setStatus("");dialog.current?.showModal()}}>Nova vibration</button>
+ <dialog ref={dialog} style={{color:"white",background:"#111925",border:"1px solid #ffffff33",borderRadius:14,padding:26,width:420}}>
+  <h2>Grip vibration</h2>
+  <select className="hz-select" disabled={busy} value={Number(supernova)} onChange={e=>{setSuper(!!+e.target.value);setLevels(null);setStatus("")}}>
+    <option value={0}>Nova 2 Lite · USB or receiver</option><option value={1}>Super Nova · Receiver</option>
+  </select>
+  <p role="status">{status||"Read the connected controller before editing."}</p>
+  {levels&&["Left","Right"].map((label,i)=><label key={label} style={{display:"grid",gap:6,marginBottom:12}}>{label} · {levels[i]}%<input disabled={busy} type="range" value={levels[i]} onChange={e=>setLevels(levels.map((x,j)=>i===j?+e.target.value:x))}/></label>)}
+  <button className="ps5-chip" disabled={busy} onClick={()=>void access(false)}>Read</button>
+  <button className="ps5-chip" disabled={!levels||busy} onClick={()=>void access(true)}>Save to controller</button>
+  <button className="ps5-chip" disabled={busy} onClick={()=>dialog.current?.close()}>Close</button>
+ </dialog></>
 }

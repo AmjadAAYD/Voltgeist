@@ -1,0 +1,76 @@
+/* Enforce the chosen Voltgeist hardware cursor everywhere, including scrollbars,
+   active drag states, dialogs, and disabled elements (except real text entry fields). */
+@media (forced-colors: none) and (any-pointer: fine) {
+  html[data-cursor="silver"],
+  html[data-cursor="silver"] *,
+  html[data-cursor="silver"] *::before,
+  html[data-cursor="silver"] *::after,
+  html[data-cursor="silver"] *::-webkit-scrollbar,
+  html[data-cursor="silver"] *::-webkit-scrollbar-thumb,
+  html[data-cursor="silver"] *::-webkit-scrollbar-track,
+  html[data-cursor="silver"] *::-webkit-scrollbar-corner {
+    cursor: url("./arrow.svg") 2 2, default !important;
+  }
+
+  html[data-cursor="silver"] :is(
+    button,
+    button *,
+    a[href],
+    a[href] *,
+    select,
+    [role="button"],
+    [role="button"] *,
+    [role="tab"],
+    [role="tab"] *,
+    [role="switch"],
+    [role="switch"] *,
+    [role="option"],
+    [role="option"] *,
+    label[for],
+    input[type="range"],
+    input[type="checkbox"]
+  ):not(:disabled, [aria-disabled="true"]) {
+    cursor: url("./select.svg") 2 2, pointer !important;
+  }
+
+  html[data-cursor="silver"] :is(
+    button:disabled,
+    button:disabled *,
+    [aria-disabled="true"],
+    [aria-disabled="true"] *
+  ) {
+    cursor: url("./arrow.svg") 2 2, default !important;
+  }
+
+  html[data-cursor="silver"] :is(
+    input:not([type]),
+    input[type="text"],
+    input[type="search"],
+    input[type="password"],
+    input[type="url"],
+    input[type="email"],
+    textarea,
+    [contenteditable="true"]
+  ) {
+    cursor: text !important;
+  }
+}
+
+.vg-cursor-row {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 18px 8px;
+}
+.vg-cursor-row label { font-size: 17px; font-weight: 500; }
+.vg-cursor-row p { margin: 4px 0 0; font-size: 14px; color: #bdc6d1; }
+.vg-cursor-row select {
+  margin-inline-start: auto;
+  color: white;
+  font: inherit;
+  background: #242a32;
+  border: 1px solid #ffffff38;
+  padding: 7px 16px;
+  border-radius: 24px;
+}
+.vg-cursor-icon { flex: 0 0 28px; height: 32px; background: url("./arrow.svg") center no-repeat; }

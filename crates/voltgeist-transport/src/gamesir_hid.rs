@@ -12,17 +12,51 @@ use voltgeist_protocol::{
     compile_gamesir_register_writes, decode_gamesir_home_ring_quad, decode_gamesir_light_profile,
     decode_gamesir_profile_for_model, encode_gamesir_game_profile, encode_gamesir_home_ring_quad,
     encode_gamesir_light_profile, gamesir_bank, gamesir_calibration_packet, gamesir_cmd,
-    gamesir_decode_battery_and_charging, gamesir_device_from_vid_pid, gamesir_diff_range,
+    gamesir_decode_battery_and_charging, gamesir_device_from_vid_pid_and_name, gamesir_diff_range,
     gamesir_heartbeat_packet, gamesir_keycode_from_label, gamesir_light_preset,
     gamesir_light_status_packet, gamesir_model_has_battery, gamesir_model_profile_size,
-    gamesir_read_current_profile_packet, gamesir_read_fw_packet, gamesir_read_profile_packets,
-    gamesir_report_rate_code, gamesir_switch_profile_packet, gamesir_vibrate_packet,
-    gamesir_write_profile_packets, parse_gamesir_fw_version, parse_gamesir_g7pro_battery_report,
-    parse_gamesir_state_report, ControllerModelId, GameSirFullApplyPayload, GameSirFwVersion,
-    GameSirGameProfile, GameSirHomeRingConfig, GameSirLightProfile, GameSirLiveState,
-    GameSirMacroStep, GameSirPaddleMacroWrite, StudioApplyPayload, GAMESIR_CONFIG_USAGE_PAGE,
+    gamesir_pid_supports_fff0_config, gamesir_read_current_profile_packet, gamesir_read_fw_packet,
+    gamesir_read_profile_packets, gamesir_report_rate_code, gamesir_report_rate_hz,
+    gamesir_switch_profile_packet, gamesir_vibrate_packet, gamesir_write_profile_packets,
+    parse_gamesir_fw_version, parse_gamesir_g7pro_battery_report, parse_gamesir_state_report,
+    ControllerModelId, GameSirFullApplyPayload, GameSirFwVersion, GameSirGameProfile,
+    GameSirHomeRingConfig, GameSirLightProfile, GameSirLiveState, GameSirMacroStep,
+    GameSirPaddleMacroWrite, StudioApplyPayload, GAMESIR_CONFIG_USAGE_PAGE,
     GAMESIR_GAME_PROFILE_SIZE, GAMESIR_LIGHT_PROFILE_SIZE, GAMESIR_STATE_REPORT_ID, GAMESIR_VID,
 };
+
+// A zero byte is a valid 12-bit setting. Never accept an unfilled buffer as a reply.
+fn copy_profile_chunk(request: &[u8], response: &[u8], out: &mut [u8]) -> bool {
+    if request.len() < 6 || response.len() < 6 || request[2..6] != response[2..6] {
+        return false;
+    }
+    let offset = u16::from_be_bytes([request[3], request[4]]) as usize;
+    let len = request[5] as usize;
+    if len == 0 || response.len() < 6 + len || offset + len > out.len() {
+        return false;
+    }
+    out[offset..offset + len].copy_from_slice(&response[6..6 + len]);
+    true
+}
+
+#[test]
+fn profile_readback_requires_complete_matching_chunk() {
+    let mut out = [0xff; 0x34];
+    for req in gamesir_read_profile_packets(2, out.len()) {
+        let mut ack = req;
+        ack[1] = gamesir_cmd::READ_PROFILE_ACK;
+        let end = 6 + req[5] as usize;
+        assert!(!copy_profile_chunk(&req, &ack[..end - 1], &mut out));
+        for index in 2..=5 {
+            let mut stale = ack;
+            stale[index] ^= 1;
+            assert!(!copy_profile_chunk(&req, &stale, &mut out));
+        }
+        assert_eq!(out[0x30], 0xff);
+        assert!(copy_profile_chunk(&req, &ack, &mut out));
+    }
+    assert_eq!(out[0x30], 0);
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameSirHidProbeReport {
@@ -56,6 +90,182 @@ struct CachedGameSirTelemetry {
 const GAMESIR_TELEMETRY_TTL: Duration = Duration::from_secs(180);
 
 static LAST_GAMESIR_TELEMETRY: OnceLock<Mutex<Option<CachedGameSirTelemetry>>> = OnceLock::new();
+
+#[derive(Debug, Clone)]
+struct CachedOfficialAppCheck {
+    checked_at: Instant,
+    app: Option<&'static str>,
+}
+
+static OFFICIAL_GAMESIR_APP_CACHE: OnceLock<Mutex<Option<CachedOfficialAppCheck>>> = OnceLock::new();
+
+/// Pure process-name classifier for official GameSir desktop tools so Voltgeist
+/// immediately yields the shared `0xFFF0` vendor HID endpoint while the official app is open.
+pub fn match_official_gamesir_process_name(exe_name: &str) -> Option<&'static str> {
+    let lower = exe_name.trim().to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    if stem.is_empty() || stem.contains("voltgeist") || stem.contains("x20ctl") {
+        return None;
+    }
+    let compact: String = stem
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if compact == "gamesirnexus" || (compact.contains("gamesir") && compact.contains("nexus")) {
+        return Some("GameSir Nexus");
+    }
+    if compact == "gamesirconnect" || (compact.contains("gamesir") && compact.contains("connect")) {
+        return Some("GameSir Connect");
+    }
+    if compact == "gamesirt4k" || compact == "gamesirg7" || compact == "gamesirapp" || compact == "gamesir" {
+        return Some("GameSir App");
+    }
+    None
+}
+
+#[cfg(target_os = "windows")]
+fn scan_official_gamesir_process() -> Option<&'static str> {
+    use std::ffi::c_void;
+    const TH32CS_SNAPPROCESS: u32 = 0x0000_0002;
+
+    #[repr(C)]
+    struct ProcessEntry32W {
+        dw_size: u32,
+        cnt_usage: u32,
+        th32_process_id: u32,
+        th32_default_heap_id: usize,
+        th32_module_id: u32,
+        cnt_threads: u32,
+        th32_parent_process_id: u32,
+        pc_pri_class_base: i32,
+        dw_flags: u32,
+        sz_exe_file: [u16; 260],
+    }
+
+    #[allow(clashing_extern_declarations)]
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(dw_flags: u32, th32_process_id: u32) -> *mut c_void;
+        fn Process32FirstW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn Process32NextW(h_snapshot: *mut c_void, lppe: *mut ProcessEntry32W) -> i32;
+        fn CloseHandle(h_object: *mut c_void) -> i32;
+    }
+
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap == (-1isize) as *mut c_void {
+            return None;
+        }
+        let mut entry = ProcessEntry32W {
+            dw_size: std::mem::size_of::<ProcessEntry32W>() as u32,
+            cnt_usage: 0,
+            th32_process_id: 0,
+            th32_default_heap_id: 0,
+            th32_module_id: 0,
+            cnt_threads: 0,
+            th32_parent_process_id: 0,
+            pc_pri_class_base: 0,
+            dw_flags: 0,
+            sz_exe_file: [0u16; 260],
+        };
+        let mut found: Option<&'static str> = None;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let end = entry
+                    .sz_exe_file
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.sz_exe_file.len());
+                let name = String::from_utf16_lossy(&entry.sz_exe_file[..end]);
+                if let Some(app) = match_official_gamesir_process_name(&name) {
+                    found = Some(app);
+                    break;
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn scan_official_gamesir_process() -> Option<&'static str> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let pid_str = fname.to_string_lossy();
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(comm) = std::fs::read_to_string(entry.path().join("comm")) {
+            if let Some(app) = match_official_gamesir_process_name(&comm) {
+                return Some(app);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn scan_official_gamesir_process() -> Option<&'static str> {
+    None
+}
+
+/// Returns the running official GameSir app name (cached for 3s) if GameSir Nexus / Connect is open.
+pub fn detect_official_gamesir_app() -> Option<&'static str> {
+    let lock = OFFICIAL_GAMESIR_APP_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(ref cached) = *guard {
+            if cached.checked_at.elapsed() < Duration::from_secs(3) {
+                return cached.app;
+            }
+        }
+    }
+    let detected = scan_official_gamesir_process();
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(CachedOfficialAppCheck {
+            checked_at: Instant::now(),
+            app: detected,
+        });
+    }
+    detected
+}
+
+fn coexistence_pause_message(app_name: &str) -> String {
+    format!(
+        "Paused vendor HID while {app_name} is open so both apps do not collide. Close {app_name} to sync from Voltgeist."
+    )
+}
+
+/// Passive zero-I/O check for a GameSir `VID 0x3537` vendor HID interface.
+/// Never opens read/write handles or sends `0xF2` heartbeats, so it adds zero latency during gameplay.
+pub fn enumerate_gamesir_passive() -> Option<(Option<ControllerModelId>, String, u16, usize)> {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let interfaces = win_hid::enumerate_gamesir_fff0_interfaces();
+        let first = interfaces.first()?;
+        Some((first.model_id, first.name.clone(), first.pid, interfaces.len()))
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+#[test]
+fn official_gamesir_process_matcher_detects_nexus_and_connect_without_false_positives() {
+    assert_eq!(match_official_gamesir_process_name("GameSirNexus.exe"), Some("GameSir Nexus"));
+    assert_eq!(match_official_gamesir_process_name("GameSir.Nexus.exe"), Some("GameSir Nexus"));
+    assert_eq!(match_official_gamesir_process_name("GameSir Connect.exe"), Some("GameSir Connect"));
+    assert_eq!(match_official_gamesir_process_name("gamesir-connect"), Some("GameSir Connect"));
+    assert_eq!(match_official_gamesir_process_name("GameSirT4K.exe"), Some("GameSir App"));
+    assert_eq!(match_official_gamesir_process_name("voltgeist.exe"), None);
+    assert_eq!(match_official_gamesir_process_name("Valorant-Win64-Shipping.exe"), None);
+    assert_eq!(match_official_gamesir_process_name("explorer.exe"), None);
+}
 
 fn gamesir_telemetry_cache() -> &'static Mutex<Option<CachedGameSirTelemetry>> {
     LAST_GAMESIR_TELEMETRY.get_or_init(|| Mutex::new(None))
@@ -123,6 +333,9 @@ fn gamesir_live_battery_pct(
 /// `0xFFF0` collections where one streams empty zeros and the other streams live populated `0x12`
 /// battery/charge telemetry after a `0xF2` heartbeat; G7 Pro also reports on `0x10/A2/E0`).
 pub fn poll_gamesir_telemetry_fast() -> Option<(Option<u8>, bool, Option<String>)> {
+    if detect_official_gamesir_app().is_some() {
+        return cached_gamesir_telemetry();
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let sessions = win_hid::OpenGameSirSession::open_all_candidates();
@@ -268,6 +481,11 @@ mod win_hid {
     extern "system" {
         fn HidD_GetHidGuid(hid_guid: *mut Guid);
         fn HidD_GetAttributes(hid_device_object: Handle, attributes: *mut HiddAttributes) -> i32;
+        fn HidD_GetProductString(
+            hid_device_object: Handle,
+            buffer: *mut c_void,
+            buffer_length: u32,
+        ) -> i32;
         fn HidD_GetPreparsedData(hid_device_object: Handle, preparsed_data: *mut *mut c_void) -> i32;
         fn HidD_FreePreparsedData(preparsed_data: *mut c_void) -> i32;
         fn HidP_GetCaps(preparsed_data: *mut c_void, capabilities: *mut HidpCaps) -> i32;
@@ -345,6 +563,7 @@ mod win_hid {
     }
 
     pub struct HidConfigInterface {
+        pub usage:u16,
         pub path_utf16: Vec<u16>,
         pub pid: u16,
         pub model_id: Option<ControllerModelId>,
@@ -413,6 +632,10 @@ mod win_hid {
                     (buf.len() - 4) / 2,
                 );
                 let end = utf16_slice.iter().position(|&c| c == 0).unwrap_or(utf16_slice.len());
+                let path_str = String::from_utf16_lossy(&utf16_slice[..end]);
+                if !path_str.to_ascii_lowercase().contains("vid_3537") {
+                    continue;
+                }
                 let mut path_utf16 = utf16_slice[..end].to_vec();
                 path_utf16.push(0);
 
@@ -436,6 +659,19 @@ mod win_hid {
                 };
                 let mut caps = HidpCaps::default();
                 let got_attrs = HidD_GetAttributes(handle, &mut attrs) != 0;
+                let mut prod_buf = [0u16; 128];
+                let product_str = if HidD_GetProductString(
+                    handle,
+                    prod_buf.as_mut_ptr().cast::<c_void>(),
+                    (prod_buf.len() * 2) as u32,
+                ) != 0
+                {
+                    let end = prod_buf.iter().position(|&c| c == 0).unwrap_or(prod_buf.len());
+                    let s = String::from_utf16_lossy(&prod_buf[..end]).trim().to_string();
+                    (!s.is_empty()).then_some(s)
+                } else {
+                    None
+                };
                 let mut ppd: *mut c_void = null_mut();
                 if HidD_GetPreparsedData(handle, &mut ppd) != 0 && !ppd.is_null() {
                     let _ = HidP_GetCaps(ppd, &mut caps);
@@ -447,9 +683,14 @@ mod win_hid {
                     && attrs.vendor_id == GAMESIR_VID
                     && caps.usage_page >= 0xFF00
                 {
-                    let desc = gamesir_device_from_vid_pid(attrs.vendor_id, attrs.product_id);
+                    let desc = gamesir_device_from_vid_pid_and_name(
+                        attrs.vendor_id,
+                        attrs.product_id,
+                        product_str.as_deref(),
+                    );
                     let is_primary_fff0 = caps.usage_page == GAMESIR_CONFIG_USAGE_PAGE;
                     let entry = HidConfigInterface {
+                        usage:caps.usage_page,
                         path_utf16,
                         pid: attrs.product_id,
                         model_id: desc.as_ref().map(|d| d.model_id),
@@ -491,8 +732,11 @@ mod win_hid {
 
     impl OpenGameSirSession {
         pub fn open_all_candidates() -> Vec<Self> {
+            Self::open_matching(|iface|iface.usage==GAMESIR_CONFIG_USAGE_PAGE && !matches!(iface.pid,0x1012|0x100f|0x1098|0x103e))
+        }
+        pub fn open_matching(accept: impl Fn(&HidConfigInterface)->bool) -> Vec<Self> {
             let mut out = Vec::new();
-            for iface in enumerate_gamesir_fff0_interfaces() {
+            for iface in enumerate_gamesir_fff0_interfaces().into_iter().filter(accept) {
                 let handle = unsafe {
                     CreateFileW(
                         iface.path_utf16.as_ptr(),
@@ -630,7 +874,7 @@ mod win_hid {
             while Instant::now() < deadline {
                 if let Some(raw) = self.read_report_timeout(45) {
                     // Never discard live battery telemetry that arrives while waiting for a command ACK.
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
                         if bat.is_some() || chg {
                             store_gamesir_telemetry(Some(self.iface.pid), bat, chg, None);
@@ -660,7 +904,7 @@ mod win_hid {
                     let _ = self.write_report(&gamesir_heartbeat_packet(false));
                 }
                 if let Some(raw) = self.read_report_timeout(35) {
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         return Some(st);
                     }
                 }
@@ -680,7 +924,7 @@ mod win_hid {
                     let _ = self.write_report(&gamesir_heartbeat_packet(false));
                 }
                 if let Some(raw) = self.read_report_timeout(40) {
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
                         if bat.is_some() {
                             return Some((bat, chg));
@@ -702,14 +946,9 @@ mod win_hid {
                 let mut got_chunk = false;
                 for _attempt in 0..3 {
                     if let Some(resp) = self.transact(&pkt, gamesir_cmd::READ_PROFILE_ACK, 220) {
-                        if resp.len() >= 6 && resp[2] == bank {
-                            let off = ((resp[3] as usize) << 8) | (resp[4] as usize);
-                            let len = (resp[5] as usize).min(resp.len().saturating_sub(6));
-                            if off + len <= out.len() {
-                                out[off..off + len].copy_from_slice(&resp[6..6 + len]);
-                                got_chunk = true;
-                                break;
-                            }
+                        if super::copy_profile_chunk(&pkt, &resp, &mut out) {
+                            got_chunk = true;
+                            break;
                         }
                     }
                 }
@@ -720,6 +959,55 @@ mod win_hid {
             Ok(out)
         }
 
+        /// Writes one 0x0F 0x03 profile chunk and waits for 0x10 0x06 ACK.
+        /// Retries up to 4 times on AckWithBusy (resp[2] == 1) and keeps a 20 ms
+        /// spacing floor so the controller never drops back-to-back writes.
+        pub fn write_profile_packet_ack(&self, packet: &[u8]) -> Result<(), String> {
+            for attempt in 0..4 {
+                self.write_report(packet)?;
+                let deadline = Instant::now() + Duration::from_millis(120);
+                let mut busy = false;
+                let mut acked = false;
+                while Instant::now() < deadline {
+                    if let Some(raw) = self.read_report_timeout(30) {
+                        if let Some(st) = super::model_report(&raw,self.iface.model_id) {
+                            let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
+                            if bat.is_some() || chg {
+                                store_gamesir_telemetry(Some(self.iface.pid), bat, chg, None);
+                            }
+                            continue;
+                        }
+                        if let Some((bat, chg)) = parse_gamesir_g7pro_battery_report(&raw) {
+                            store_gamesir_telemetry(Some(self.iface.pid), Some(bat), chg, None);
+                            continue;
+                        }
+                        if raw.len() >= 3
+                            && raw[0] != GAMESIR_STATE_REPORT_ID
+                            && raw[1] == gamesir_cmd::ACK
+                        {
+                            if raw[2] == 1 {
+                                busy = true;
+                                break;
+                            }
+                            acked = true;
+                            break;
+                        }
+                    }
+                }
+                if acked {
+                    std::thread::sleep(Duration::from_millis(8));
+                    return Ok(());
+                }
+                if busy && attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                return Ok(());
+            }
+            Ok(())
+        }
+
         pub fn write_bank_diff(
             &self,
             bank: u8,
@@ -728,7 +1016,7 @@ mod win_hid {
         ) -> Result<usize, String> {
             if (1..=4).contains(&bank) {
                 let _ = self.write_report(&gamesir_switch_profile_packet(bank));
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(40));
             }
             let (start, slice) = if let Some(prev) = previous {
                 match gamesir_diff_range(prev, next_bytes) {
@@ -739,8 +1027,7 @@ mod win_hid {
                 (0, next_bytes)
             };
             for pkt in gamesir_write_profile_packets(bank, start, slice) {
-                self.write_report(&pkt)?;
-                std::thread::sleep(Duration::from_millis(8));
+                self.write_profile_packet_ack(&pkt)?;
             }
             Ok(slice.len())
         }
@@ -788,8 +1075,14 @@ mod win_hid {
             };
             let mut vid: u16 = 0;
             let mut pid: u16 = 0;
+            let mut hid_name: Option<String> = None;
             for line in uevent.lines() {
-                if let Some(rest) = line.strip_prefix("HID_ID=") {
+                if let Some(rest) = line.strip_prefix("HID_NAME=") {
+                    let s = rest.trim();
+                    if !s.is_empty() {
+                        hid_name = Some(s.to_string());
+                    }
+                } else if let Some(rest) = line.strip_prefix("HID_ID=") {
                     let parts: Vec<&str> = rest.split(':').collect();
                     if parts.len() == 3 {
                         vid = u16::from_str_radix(parts[1].trim_start_matches('0'), 16)
@@ -812,7 +1105,7 @@ mod win_hid {
             } else {
                 continue;
             };
-            let dev_desc = gamesir_device_from_vid_pid(vid, pid);
+            let dev_desc = gamesir_device_from_vid_pid_and_name(vid, pid, hid_name.as_deref());
             let name = dev_desc
                 .as_ref()
                 .map(|d| d.name.clone())
@@ -917,7 +1210,7 @@ mod win_hid {
             while Instant::now() < deadline {
                 if let Some(raw) = self.read_report_timeout(45) {
                     // Never discard live battery telemetry that arrives while waiting for a command ACK.
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
                         if bat.is_some() || chg {
                             store_gamesir_telemetry(Some(self.iface.pid), bat, chg, None);
@@ -947,7 +1240,7 @@ mod win_hid {
                     let _ = self.write_report(&gamesir_heartbeat_packet(false));
                 }
                 if let Some(raw) = self.read_report_timeout(35) {
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         return Some(st);
                     }
                 }
@@ -967,7 +1260,7 @@ mod win_hid {
                     let _ = self.write_report(&gamesir_heartbeat_packet(false));
                 }
                 if let Some(raw) = self.read_report_timeout(40) {
-                    if let Some(st) = parse_gamesir_state_report(&raw) {
+                    if let Some(st) = super::model_report(&raw,self.iface.model_id) {
                         let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
                         if bat.is_some() {
                             return Some((bat, chg));
@@ -989,14 +1282,9 @@ mod win_hid {
                 let mut got_chunk = false;
                 for _attempt in 0..3 {
                     if let Some(resp) = self.transact(&pkt, gamesir_cmd::READ_PROFILE_ACK, 220) {
-                        if resp.len() >= 6 && resp[2] == bank {
-                            let off = ((resp[3] as usize) << 8) | (resp[4] as usize);
-                            let len = (resp[5] as usize).min(resp.len().saturating_sub(6));
-                            if off + len <= out.len() {
-                                out[off..off + len].copy_from_slice(&resp[6..6 + len]);
-                                got_chunk = true;
-                                break;
-                            }
+                        if super::copy_profile_chunk(&pkt, &resp, &mut out) {
+                            got_chunk = true;
+                            break;
                         }
                     }
                 }
@@ -1007,6 +1295,55 @@ mod win_hid {
             Ok(out)
         }
 
+        /// Writes one 0x0F 0x03 profile chunk and waits for 0x10 0x06 ACK.
+        /// Retries up to 4 times on AckWithBusy (resp[2] == 1) and keeps a 20 ms
+        /// spacing floor so the controller never drops back-to-back writes.
+        pub fn write_profile_packet_ack(&self, packet: &[u8]) -> Result<(), String> {
+            for attempt in 0..4 {
+                self.write_report(packet)?;
+                let deadline = Instant::now() + Duration::from_millis(120);
+                let mut busy = false;
+                let mut acked = false;
+                while Instant::now() < deadline {
+                    if let Some(raw) = self.read_report_timeout(30) {
+                        if let Some(st) = super::model_report(&raw,self.iface.model_id) {
+                            let (bat, chg) = gamesir_live_battery_pct(self.iface.model_id, &st);
+                            if bat.is_some() || chg {
+                                store_gamesir_telemetry(Some(self.iface.pid), bat, chg, None);
+                            }
+                            continue;
+                        }
+                        if let Some((bat, chg)) = parse_gamesir_g7pro_battery_report(&raw) {
+                            store_gamesir_telemetry(Some(self.iface.pid), Some(bat), chg, None);
+                            continue;
+                        }
+                        if raw.len() >= 3
+                            && raw[0] != GAMESIR_STATE_REPORT_ID
+                            && raw[1] == gamesir_cmd::ACK
+                        {
+                            if raw[2] == 1 {
+                                busy = true;
+                                break;
+                            }
+                            acked = true;
+                            break;
+                        }
+                    }
+                }
+                if acked {
+                    std::thread::sleep(Duration::from_millis(8));
+                    return Ok(());
+                }
+                if busy && attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+                return Ok(());
+            }
+            Ok(())
+        }
+
         pub fn write_bank_diff(
             &self,
             bank: u8,
@@ -1015,7 +1352,7 @@ mod win_hid {
         ) -> Result<usize, String> {
             if (1..=4).contains(&bank) {
                 let _ = self.write_report(&gamesir_switch_profile_packet(bank));
-                std::thread::sleep(Duration::from_millis(25));
+                std::thread::sleep(Duration::from_millis(40));
             }
             let (start, slice) = if let Some(prev) = previous {
                 match gamesir_diff_range(prev, next_bytes) {
@@ -1026,8 +1363,7 @@ mod win_hid {
                 (0, next_bytes)
             };
             for pkt in gamesir_write_profile_packets(bank, start, slice) {
-                self.write_report(&pkt)?;
-                std::thread::sleep(Duration::from_millis(8));
+                self.write_profile_packet_ack(&pkt)?;
             }
             Ok(slice.len())
         }
@@ -1049,6 +1385,23 @@ pub fn probe_gamesir_hid() -> GameSirHidProbeReport {
                 firmware: None,
                 live_state: None,
                 summary: "No GameSir VID 0x3537 (Usage Page 0xFFF0) HID device detected".into(),
+            };
+        }
+        if let Some(app_name) = detect_official_gamesir_app() {
+            let first = &interfaces[0];
+            return GameSirHidProbeReport {
+                connected: true,
+                model_id: first.model_id,
+                device_name: Some(first.name.clone()),
+                pid: Some(first.pid),
+                interface_count: interfaces.len(),
+                active_profile: None,
+                firmware: None,
+                live_state: None,
+                summary: format!(
+                    "{} detected ({app_name} is open; Voltgeist paused vendor HID to avoid conflicts)",
+                    first.name
+                ),
             };
         }
         if let Some(sess) = win_hid::OpenGameSirSession::open_first_live() {
@@ -1120,6 +1473,9 @@ pub fn probe_gamesir_hid() -> GameSirHidProbeReport {
 }
 
 pub fn read_gamesir_bank_hid(bank: u8) -> Result<GameSirGameProfile, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let sess = win_hid::OpenGameSirSession::open_first_live()
@@ -1140,6 +1496,13 @@ pub fn write_gamesir_bank_hid(
     bank: u8,
     profile: &GameSirGameProfile,
 ) -> Result<GameSirHidApplyReport, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Ok(GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: coexistence_pause_message(app_name),
+        });
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let b = bank.clamp(1, 5);
@@ -1150,6 +1513,22 @@ pub fn write_gamesir_bank_hid(
                 summary: format!("Saved Bank {b} offline (connect GameSir VID 0x3537 to flash live)"),
             });
         };
+        if !gamesir_pid_supports_fff0_config(sess.iface.pid) {
+            return Err(format!(
+                "{} (PID 0x{:04X}) is in a non-configurable fallback mode. Switch to PC/XInput mode before flashing.",
+                sess.iface.name, sess.iface.pid
+            ));
+        }
+        let live_model = sess.iface.model_id.unwrap_or(ControllerModelId::GamesirCyclone2);
+        // Never overwrite G7 Pro 8K (0x0430) or Tarantula Pro 8K (0x0780) banks with the 680-byte
+        // Cyclone 2 binary layout; compile surgical model-accurate register writes instead.
+        if matches!(
+            live_model,
+            ControllerModelId::GamesirG7Pro8k | ControllerModelId::GamesirTarantulaPro8k
+        ) {
+            let full = game_profile_to_full_payload(live_model, b, profile);
+            return apply_gamesir_full_hid(&full);
+        }
         let prev = sess.read_bank_raw(b, GAMESIR_GAME_PROFILE_SIZE).ok();
         let next = encode_gamesir_game_profile(profile);
         let written = sess.write_bank_diff(b, &next, prev.as_deref())?;
@@ -1176,6 +1555,9 @@ pub fn write_gamesir_bank_hid(
 }
 
 pub fn read_gamesir_lighting_hid() -> Result<GameSirLightProfile, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let sess = win_hid::OpenGameSirSession::open_first_live()
@@ -1192,6 +1574,13 @@ pub fn write_gamesir_lighting_hid(
     playing: bool,
     freeze_frame: u8,
 ) -> Result<GameSirHidApplyReport, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Ok(GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: coexistence_pause_message(app_name),
+        });
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
@@ -1201,6 +1590,12 @@ pub fn write_gamesir_lighting_hid(
                 summary: "Saved GameSir Bank 0x20 lighting offline (connect VID 0x3537 to sync live)".into(),
             });
         };
+        if sess.iface.model_id != Some(ControllerModelId::GamesirCyclone2) {
+            return Err(format!(
+                "635-byte Bank 0x20 keyframe lighting is only valid on Cyclone 2, not {} (PID 0x{:04X}).",
+                sess.iface.name, sess.iface.pid
+            ));
+        }
         let prev = sess
             .read_bank_raw(gamesir_bank::LIGHT, GAMESIR_LIGHT_PROFILE_SIZE)
             .ok();
@@ -1230,6 +1625,9 @@ pub fn write_gamesir_lighting_hid(
 }
 
 pub fn read_gamesir_home_ring_hid() -> Result<GameSirHomeRingConfig, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
@@ -1258,6 +1656,13 @@ pub fn read_gamesir_home_ring_hid() -> Result<GameSirHomeRingConfig, String> {
 pub fn write_gamesir_home_ring_hid(
     cfg: &GameSirHomeRingConfig,
 ) -> Result<GameSirHidApplyReport, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Ok(GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: coexistence_pause_message(app_name),
+        });
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
@@ -1267,14 +1672,19 @@ pub fn write_gamesir_home_ring_hid(
                 summary: "Saved G7 Pro 8K Home Ring & Dock settings offline".into(),
             });
         };
+        if sess.iface.model_id != Some(ControllerModelId::GamesirG7Pro8k) {
+            return Err(format!(
+                "Home Ring Bank 0x20 registers are only valid on G7 Pro 8K, not {} (PID 0x{:04X}).",
+                sess.iface.name, sess.iface.pid
+            ));
+        }
         let mut total = 0usize;
         for pkt in gamesir_write_profile_packets(
             gamesir_bank::LIGHT,
             0x0000,
             &[cfg.mode, cfg.brightness.min(100)],
         ) {
-            sess.write_report(&pkt)?;
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            sess.write_profile_packet_ack(&pkt)?;
         }
         total += 2;
         let mut qbuf = [0u8; 16];
@@ -1283,8 +1693,7 @@ pub fn write_gamesir_home_ring_hid(
             qbuf[i * 4..i * 4 + 4].copy_from_slice(&enc);
         }
         for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x000C, &qbuf) {
-            sess.write_report(&pkt)?;
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            sess.write_profile_packet_ack(&pkt)?;
         }
         total += 16;
         let dock = [
@@ -1294,8 +1703,7 @@ pub fn write_gamesir_home_ring_hid(
             cfg.dock_led_brightness.min(100),
         ];
         for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x00A0, &dock) {
-            sess.write_report(&pkt)?;
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            sess.write_profile_packet_ack(&pkt)?;
         }
         total += 4;
         Ok(GameSirHidApplyReport {
@@ -1316,20 +1724,26 @@ pub fn write_gamesir_home_ring_hid(
 }
 
 pub fn gamesir_switch_profile_hid(bank: u8) -> Result<String, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Ok(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let b = bank.clamp(1, 4);
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
-            return Ok(format!("Selected Bank {b} offline"));
+            return Ok(format!("Selected Profile {b} offline"));
         };
         sess.write_report(&gamesir_switch_profile_packet(b))?;
-        Ok(format!("Switched {} to Onboard Bank {b}", sess.iface.name))
+        Ok(format!("Switched {} to Onboard Profile {b}", sess.iface.name))
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-    Ok(format!("Selected Bank {}", bank.clamp(1, 4)))
+    Ok(format!("Selected Profile {}", bank.clamp(1, 4)))
 }
 
 pub fn gamesir_rumble_test_hid(left: u8, right: u8) -> Result<String, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
@@ -1346,6 +1760,9 @@ pub fn gamesir_rumble_test_hid(left: u8, right: u8) -> Result<String, String> {
 }
 
 pub fn gamesir_calibration_hid(state: u8) -> Result<String, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let Some(sess) = win_hid::OpenGameSirSession::open_first_live() else {
@@ -1361,11 +1778,77 @@ pub fn gamesir_calibration_hid(state: u8) -> Result<String, String> {
     }
 }
 
+fn hex_to_hue_sat_deg(hex: &str) -> (u16, u8) {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() != 6 {
+        return (215, 100);
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).unwrap_or(61) as f32 / 255.0;
+    let g = u8::from_str_radix(&clean[2..4], 16).unwrap_or(139) as f32 / 255.0;
+    let b = u8::from_str_radix(&clean[4..6], 16).unwrap_or(255) as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let sat = if max <= 0.001 { 0.0 } else { (d / max) * 100.0 };
+    let mut h = 0.0;
+    if d > 0.001 {
+        if (max - r).abs() < 1e-5 {
+            h = ((g - b) / d) % 6.0;
+        } else if (max - g).abs() < 1e-5 {
+            h = (b - r) / d + 2.0;
+        } else {
+            h = (r - g) / d + 4.0;
+        }
+    }
+    let deg = ((h * 60.0 + 360.0) % 360.0).round() as u16;
+    (deg.min(359), sat.round().clamp(0.0, 100.0) as u8)
+}
+
 pub fn apply_gamesir_rgb_fast_hid(
     hex_color: &str,
     mode_label: &str,
     brightness_pct: u8,
 ) -> GameSirHidApplyReport {
+    let detected_model = enumerate_gamesir_passive().and_then(|(m, _, _, _)| m);
+    if detected_model == Some(ControllerModelId::GamesirG7Pro8k) {
+        let mut ring = read_gamesir_home_ring_hid().unwrap_or_default();
+        let (hue, sat) = hex_to_hue_sat_deg(hex_color);
+        let bri = brightness_pct.min(100);
+        ring.mode = match mode_label {
+            "Off" => 0,
+            "Rainbow" => 3,
+            "Cycle" | "Colorful" => 4,
+            _ => 1,
+        };
+        ring.brightness = if mode_label == "Off" { 0 } else { bri };
+        ring.dock_led_brightness = ring.brightness;
+        for q in &mut ring.quadrants {
+            q.hue = hue;
+            q.sat = sat;
+            // Quadrant intensity stays at 100 (0x64) when active so global brightness at 0x0001
+            // controls dimming without squaring the dimming curve.
+            q.bright = if mode_label == "Off" { 0 } else { 100 };
+        }
+        return write_gamesir_home_ring_hid(&ring).unwrap_or_else(|e| GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: format!("Saved G7 Pro 8K Home Ring locally ({e})"),
+        });
+    }
+    if matches!(
+        detected_model,
+        Some(
+            ControllerModelId::GamesirG7Pro
+                | ControllerModelId::GamesirG7Se
+                | ControllerModelId::GamesirTarantulaPro8k
+        )
+    ) {
+        return GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: "This GameSir model does not have programmable RGB lighting.".into(),
+        };
+    }
     let mut light = read_gamesir_lighting_hid().unwrap_or_default();
     let slot = (light.active_animation as usize).min(3);
     light.animations[slot] = gamesir_light_preset(mode_label, hex_color, brightness_pct, 0);
@@ -1390,6 +1873,13 @@ fn gamesir_model_label(id: ControllerModelId) -> &'static str {
 pub fn apply_gamesir_full_hid(
     payload: &GameSirFullApplyPayload,
 ) -> Result<GameSirHidApplyReport, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Ok(GameSirHidApplyReport {
+            hardware_written: false,
+            bytes_written: 0,
+            summary: coexistence_pause_message(app_name),
+        });
+    }
     let planned = compile_gamesir_register_writes(payload.model_id, payload);
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -1415,6 +1905,9 @@ pub fn apply_gamesir_full_hid(
         };
 
         // Safety guard: match register map to the ACTUAL connected controller PID!
+        if payload.model_id == ControllerModelId::GamesirG7Pro8k && sess.iface.model_id.is_none() {
+            return Err("Cannot verify the G7 Pro 8K model. No settings were sent.".into());
+        }
         let target_model = sess.iface.model_id.unwrap_or(payload.model_id);
         if let Some(live_model) = sess.iface.model_id {
             if live_model != payload.model_id {
@@ -1427,18 +1920,23 @@ pub fn apply_gamesir_full_hid(
             }
         }
 
+        if !gamesir_pid_supports_fff0_config(sess.iface.pid) {
+            return Err(format!(
+                "{} (PID 0x{:04X}) does not expose an active 0xFFF0 configuration channel in its current mode.",
+                sess.iface.name, sess.iface.pid
+            ));
+        }
         let bank = payload.bank.clamp(1, if target_model == ControllerModelId::GamesirG7Se { 3 } else { 5 });
         if (1..=4).contains(&bank) {
             let _ = sess.write_report(&gamesir_switch_profile_packet(bank));
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(std::time::Duration::from_millis(40));
         }
 
         let writes = compile_gamesir_register_writes(target_model, payload);
         let mut total_bytes = 0usize;
         for w in &writes {
             for pkt in gamesir_write_profile_packets(w.bank, usize::from(w.addr), &w.data) {
-                sess.write_report(&pkt)?;
-                std::thread::sleep(std::time::Duration::from_millis(6));
+                sess.write_profile_packet_ack(&pkt)?;
             }
             total_bytes += w.data.len();
         }
@@ -1462,15 +1960,18 @@ pub fn apply_gamesir_full_hid(
             }
         }
 
-        Ok(GameSirHidApplyReport {
-            hardware_written: true,
-            bytes_written: total_bytes,
-            summary: format!(
-                "Flashed {} Bank {bank} ({} register writes, {total_bytes} bytes over 0xFFF0 HID)",
-                sess.iface.name,
-                writes.len()
-            ),
-        })
+        let mut summary=format!("Sent {} Profile {bank} ({} settings, {total_bytes} bytes).",sess.iface.name,writes.len());
+        if target_model==ControllerModelId::GamesirG7Pro8k {
+            if let Some(bits)=payload.stick_resolution_shared {
+                let readback=sess.read_bank_raw(bank,0x34).ok().and_then(|h|h.get(0x30).copied());
+                summary.push_str(&match readback {
+                    Some(code @ 0..=4) if 12-code==bits => format!(" Profile confirms {bits}-bit setting. Physical output unmeasured."),
+                    Some(code @ 0..=4) => format!(" Requested {bits} bits, profile reports {} bits.",12-code),
+                    _ => format!(" Requested {bits} bits. Profile readback unavailable."),
+                });
+            }
+        }
+        Ok(GameSirHidApplyReport {hardware_written:true,bytes_written:total_bytes,summary})
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
@@ -1638,6 +2139,7 @@ pub fn apply_gamesir_studio_hid(
         switch_abxy_swap: false,
         remaps,
         turbo_hz,
+        continuous_trigger: Vec::new(),
         macros,
         gyro_aim: None,
         gyro_tilt: None,
@@ -1655,6 +2157,160 @@ pub fn apply_gamesir_studio_hid(
         bytes_written: 0,
         summary: format!("Saved GameSir profile locally ({e})"),
     })
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn game_profile_to_full_payload(
+    model_id: ControllerModelId,
+    bank: u8,
+    prof: &GameSirGameProfile,
+) -> GameSirFullApplyPayload {
+    const BTN_NAMES: [&str; 16] = [
+        "D-Pad Up", "D-Pad Down", "D-Pad Left", "D-Pad Right", "LB", "RB", "L3", "R3", "A", "B",
+        "X", "Y", "Home", "View", "Menu", "Capture",
+    ];
+    let mut remaps = Vec::new();
+    let mut turbo_hz = Vec::new();
+    let mut continuous_trigger = Vec::new();
+    for (idx, name) in BTN_NAMES.into_iter().enumerate() {
+        let bm = &prof.buttons[idx];
+        remaps.push((
+            name.to_string(),
+            if bm.map_enabled { bm.map_to } else { [0, 0, 0] },
+        ));
+        turbo_hz.push((
+            name.to_string(),
+            if bm.turbo_enabled { bm.turbo_speed } else { 0 },
+        ));
+        continuous_trigger.push((name.to_string(), bm.toggle));
+    }
+    remaps.push((
+        "L4".into(),
+        if prof.l4.mapping.map_enabled {
+            prof.l4.mapping.map_to
+        } else {
+            [0, 0, 0]
+        },
+    ));
+    remaps.push((
+        "R4".into(),
+        if prof.r4.mapping.map_enabled {
+            prof.r4.mapping.map_to
+        } else {
+            [0, 0, 0]
+        },
+    ));
+    let macros = vec![
+        GameSirPaddleMacroWrite {
+            slot_name: "L4".into(),
+            enabled: prof.l4.macro_cfg.enabled,
+            hold_to_trigger: prof.l4.macro_cfg.hold_to_trigger,
+            loop_enabled: prof.l4.macro_cfg.loop_enabled,
+            loop_ms: prof.l4.macro_cfg.loop_ms,
+            steps: prof.l4.macro_cfg.steps.clone(),
+        },
+        GameSirPaddleMacroWrite {
+            slot_name: "R4".into(),
+            enabled: prof.r4.macro_cfg.enabled,
+            hold_to_trigger: prof.r4.macro_cfg.hold_to_trigger,
+            loop_enabled: prof.r4.macro_cfg.loop_enabled,
+            loop_ms: prof.r4.macro_cfg.loop_ms,
+            steps: prof.r4.macro_cfg.steps.clone(),
+        },
+    ];
+    let lt_hair_mode = if prof.lt.hair_trigger.enabled {
+        if prof.lt.hair_trigger.mode == 2 { 2 } else { 1 }
+    } else {
+        0
+    };
+    let rt_hair_mode = if prof.rt.hair_trigger.enabled {
+        if prof.rt.hair_trigger.mode == 2 { 2 } else { 1 }
+    } else {
+        0
+    };
+    let ls_pts = if matches!(
+        model_id,
+        ControllerModelId::GamesirG7Pro8k | ControllerModelId::GamesirTarantulaPro8k
+    ) {
+        prof.left_stick.curve.points.to_vec()
+    } else {
+        prof.left_stick.curve.points[1..4].to_vec()
+    };
+    let rs_pts = if matches!(
+        model_id,
+        ControllerModelId::GamesirG7Pro8k | ControllerModelId::GamesirTarantulaPro8k
+    ) {
+        prof.right_stick.curve.points.to_vec()
+    } else {
+        prof.right_stick.curve.points[1..4].to_vec()
+    };
+    GameSirFullApplyPayload {
+        model_id,
+        bank,
+        eco_mode: false,
+        polling_hz: gamesir_report_rate_hz(prof.fun.report_rate),
+        stick_resolution_shared: None,
+        stick_resolution_l: None,
+        stick_resolution_r: None,
+        stick_sens_l: None,
+        stick_sens_r: None,
+        vib_left: prof.fun.motors.left,
+        vib_right: prof.fun.motors.right,
+        vib_trig_left: prof.fun.motors.left_trigger,
+        vib_trig_right: prof.fun.motors.right_trigger,
+        trig_force_l: false,
+        trig_sync_l: false,
+        trig_force_r: false,
+        trig_sync_r: false,
+        left_stick_raw: prof.left_stick.square != 0,
+        right_stick_raw: prof.right_stick.square != 0,
+        ls_invert_x: false,
+        ls_invert_y: false,
+        rs_invert_x: false,
+        rs_invert_y: false,
+        ls_dz_min_x10: u16::from(prof.left_stick.deadzone.start) * 10,
+        ls_dz_max_x10: u16::from(prof.left_stick.deadzone.end) * 10,
+        ls_adz_min_x10: u16::from(prof.left_stick.deadzone.anti_start) * 10,
+        ls_adz_max_x10: u16::from(prof.left_stick.deadzone.anti_end) * 10,
+        rs_dz_min_x10: u16::from(prof.right_stick.deadzone.start) * 10,
+        rs_dz_max_x10: u16::from(prof.right_stick.deadzone.end) * 10,
+        rs_adz_min_x10: u16::from(prof.right_stick.deadzone.anti_start) * 10,
+        rs_adz_max_x10: u16::from(prof.right_stick.deadzone.anti_end) * 10,
+        lt_dz_min_x10: u16::from(prof.lt.deadzone.start) * 10,
+        lt_dz_max_x10: u16::from(prof.lt.deadzone.end) * 10,
+        lt_adz_min_x10: u16::from(prof.lt.deadzone.anti_start) * 10,
+        lt_adz_max_x10: u16::from(prof.lt.deadzone.anti_end) * 10,
+        rt_dz_min_x10: u16::from(prof.rt.deadzone.start) * 10,
+        rt_dz_max_x10: u16::from(prof.rt.deadzone.end) * 10,
+        rt_adz_min_x10: u16::from(prof.rt.deadzone.anti_start) * 10,
+        rt_adz_max_x10: u16::from(prof.rt.deadzone.anti_end) * 10,
+        ls_curve_pts: ls_pts,
+        rs_curve_pts: rs_pts,
+        lt_curve_pts: prof.lt.curve.points[1..4].to_vec(),
+        rt_curve_pts: prof.rt.curve.points[1..4].to_vec(),
+        lt_hair_mode,
+        lt_hair_start: prof.lt.hair_trigger.start,
+        lt_hair_end: prof.lt.hair_trigger.end,
+        rt_hair_mode,
+        rt_hair_start: prof.rt.hair_trigger.start,
+        rt_hair_end: prof.rt.hair_trigger.end,
+        dpad_diagonal_lock: prof.fun.dpad_diagonal_lock,
+        xinput_abxy_swap: prof.fun.xinput_abxy_swap,
+        switch_abxy_swap: prof.fun.switch_abxy_swap,
+        remaps,
+        turbo_hz,
+        continuous_trigger,
+        macros,
+        gyro_aim: None,
+        gyro_tilt: None,
+        cyclone_light: None,
+        cyclone_light_playing: true,
+        cyclone_freeze_frame: 1,
+        home_ring: None,
+        dock_auto_onoff: None,
+        dock_sleep_minutes: None,
+        dock_led_brightness: None,
+    }
 }
 
 pub fn apply_gamesir_advanced_hid(
@@ -1741,6 +2397,10 @@ fn pct_to_gamesir_motor_u8(pct: u8) -> u8 {
 /// Low-latency continuous GameSir `0xFFF0` HID rumble stream for WASAPI Audio Haptics (Music, Games,
 /// Cinema, Racing). Uses a cached HID handle so 50 Hz haptics frames never stall on device enumeration.
 pub fn set_gamesir_rumble_continuous_hid(left_pct: u8, right_pct: u8) -> Result<(), String> {
+    if detect_official_gamesir_app().is_some() {
+        close_gamesir_rumble_stream_hid();
+        return Ok(());
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let left = pct_to_gamesir_motor_u8(left_pct);
@@ -1810,6 +2470,9 @@ pub fn pulse_gamesir_rumble_hid(
     right_pct: u8,
     duration_ms: u32,
 ) -> Result<String, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        return Err(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let left = pct_to_gamesir_motor_u8(left_pct);
@@ -1845,6 +2508,10 @@ pub fn apply_eco_mode_gamesir_hid(
     model_id: ControllerModelId,
     eco_enabled: bool,
 ) -> Result<String, String> {
+    if let Some(app_name) = detect_official_gamesir_app() {
+        close_gamesir_rumble_stream_hid();
+        return Ok(coexistence_pause_message(app_name));
+    }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         close_gamesir_rumble_stream_hid();
@@ -1905,15 +2572,13 @@ pub fn apply_eco_mode_gamesir_hid(
             // Zero onboard motor intensity registers at 0x0020
             let zero_motors = vec![0u8; motor_len];
             for pkt in gamesir_write_profile_packets(active_bank, 0x0020, &zero_motors) {
-                let _ = sess.write_report(&pkt);
-                std::thread::sleep(Duration::from_millis(6));
+                let _ = sess.write_profile_packet_ack(&pkt);
             }
 
             // Step wireless radio polling down to 250 Hz (code 0) to cut MCU & RF power draw
             if let Some(addr) = poll_addr {
                 for pkt in gamesir_write_profile_packets(active_bank, addr, &[0]) {
-                    let _ = sess.write_report(&pkt);
-                    std::thread::sleep(Duration::from_millis(6));
+                    let _ = sess.write_profile_packet_ack(&pkt);
                 }
             }
 
@@ -1944,17 +2609,14 @@ pub fn apply_eco_mode_gamesir_hid(
                         saved_dock_brightness = Some(raw_ring[0x00A3]);
                     }
                     for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x0000, &[0, 0]) {
-                        let _ = sess.write_report(&pkt);
-                        std::thread::sleep(Duration::from_millis(6));
+                        let _ = sess.write_profile_packet_ack(&pkt);
                     }
                     // Set aggressive 5-minute idle sleep (0x00A1) & dim dock LED (0x00A3)
                     for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x00A1, &[5]) {
-                        let _ = sess.write_report(&pkt);
-                        std::thread::sleep(Duration::from_millis(6));
+                        let _ = sess.write_profile_packet_ack(&pkt);
                     }
                     for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x00A3, &[0]) {
-                        let _ = sess.write_report(&pkt);
-                        std::thread::sleep(Duration::from_millis(6));
+                        let _ = sess.write_profile_packet_ack(&pkt);
                     }
                 }
                 ControllerModelId::GamesirG7Pro => {
@@ -2006,21 +2668,18 @@ pub fn apply_eco_mode_gamesir_hid(
                 .unwrap_or_else(|| vec![75u8; motor_len]);
 
             for pkt in gamesir_write_profile_packets(restore_bank, 0x0020, &restore_motors) {
-                let _ = sess.write_report(&pkt);
-                std::thread::sleep(Duration::from_millis(6));
+                let _ = sess.write_profile_packet_ack(&pkt);
             }
 
             if let Some((addr, rate)) = snap.as_ref().and_then(|s| s.saved_report_rate) {
                 for pkt in gamesir_write_profile_packets(restore_bank, addr, &[rate]) {
-                    let _ = sess.write_report(&pkt);
-                    std::thread::sleep(Duration::from_millis(6));
+                    let _ = sess.write_profile_packet_ack(&pkt);
                 }
             }
 
             if let Some((sleep_addr, sleep_mins)) = snap.as_ref().and_then(|s| s.saved_sleep_minutes) {
                 for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, sleep_addr, &[sleep_mins]) {
-                    let _ = sess.write_report(&pkt);
-                    std::thread::sleep(Duration::from_millis(6));
+                    let _ = sess.write_profile_packet_ack(&pkt);
                 }
             }
 
@@ -2043,12 +2702,10 @@ pub fn apply_eco_mode_gamesir_hid(
                         .and_then(|s| s.saved_dock_brightness)
                         .unwrap_or(80);
                     for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x0000, &ring) {
-                        let _ = sess.write_report(&pkt);
-                        std::thread::sleep(Duration::from_millis(6));
+                        let _ = sess.write_profile_packet_ack(&pkt);
                     }
                     for pkt in gamesir_write_profile_packets(gamesir_bank::LIGHT, 0x00A3, &[dock_bri]) {
-                        let _ = sess.write_report(&pkt);
-                        std::thread::sleep(Duration::from_millis(6));
+                        let _ = sess.write_profile_packet_ack(&pkt);
                     }
                 }
                 ControllerModelId::GamesirG7Pro => {
@@ -2075,4 +2732,77 @@ pub fn apply_eco_mode_gamesir_hid(
         let _ = (model_id, eco_enabled);
         Ok("Eco Mode toggled locally".into())
     }
+}
+
+
+fn model_report(raw:&[u8], model:Option<ControllerModelId>)->Option<GameSirLiveState>{
+    let mut state=parse_gamesir_state_report(raw)?;
+    if model==Some(ControllerModelId::GamesirG7Pro8k) && raw.first()==Some(&0x12) {
+        let extra=raw.get(63).copied().unwrap_or_default();
+        state.l5=extra&1!=0;
+        state.r5=extra&2!=0;
+    }
+    Some(state)
+}
+
+#[cfg(windows)]
+pub fn nova_vibration(supernova:bool,levels:Option<[u8;2]>)->Result<[u8;2],String>{
+    static BUS:std::sync::Mutex<()>=std::sync::Mutex::new(());
+    let _lock=BUS.try_lock().map_err(|_|"Already accessing controller")?;
+    if detect_official_gamesir_app().is_some(){return Err("Close GameSir software first".into());}
+    if levels.is_some_and(|v|v[0]>100||v[1]>100){return Err("Invalid percentage".into());}
+    let mut devices=win_hid::OpenGameSirSession::open_matching(|i|if supernova {
+        i.pid==0x103e&&i.usage==0xffa0
+    }else{matches!(i.pid,0x100f|0x1098)&&i.usage==0xff7a});
+    if devices.len()!=1{return Err("Connect one matching Nova controller. Super Nova requires its 2.4 GHz receiver.".into());}
+    let dev=devices.remove(0);
+    let exchange=|packet:&[u8],prefix:&[u8]|->Result<Vec<u8>,String>{
+        dev.write_report(packet)?;
+        let start=std::time::Instant::now();
+        while start.elapsed()<std::time::Duration::from_millis(600){
+            if let Some(mut d)=dev.read_report_timeout(60){
+                if !supernova && d.first()==Some(&0){d.remove(0);}
+                if d.starts_with(prefix){return Ok(d);}
+            }
+        }
+        Err("Controller did not acknowledge request".into())
+    };
+    let actual=if supernova{
+        let info=exchange(&[7,3,10,1],&[6])?;
+        if info.get(2..5)!=Some(&[10,1,3]){return Err("Receiver is not confirmed as Super Nova".into());}
+        let read=||->Result<Vec<u8>,String>{
+            let d=exchange(&[7,3,6,2],&[6,9,6,2])?;
+            Ok(d.get(4..10).ok_or("Short vibration response")?.to_vec())
+        };
+        let mut values=read()?;
+        if let Some(lr)=levels{
+            values[..2].copy_from_slice(&lr);
+            let mut pkt=vec![7,9,6,1];pkt.extend(values);
+            exchange(&pkt,&[6,4,6,1,0])?;
+            exchange(&[7,3,8,3],&[6,4,8,3,0])?;
+            values=read()?;
+        }
+        [values[0],values[1]]
+    }else{
+        let info=exchange(&[0,1,1,0],&[1])?;
+        if info.len()<19||info[1]==0{return Err("Unknown Nova 2 Lite response".into());}
+        let frame=|write:u8,left:u8,right:u8|{
+            let mut pkt=[0u8;65];
+            pkt[1..13].copy_from_slice(&[0x25,1,13,write,left,3*write,0,0,right,3*write,0,0]);
+            pkt[13]=pkt[1..13].iter().fold(0u8,|v,b|v.wrapping_add(*b));pkt
+        };
+        let read=||->Result<[u8;2],String>{
+            let d=exchange(&frame(0,0,0),&[0x25,1,13,0])?;
+            if d.len()<13{return Err("Short vibration response".into());}
+            Ok([d[4],d[8]])
+        };
+        let mut values=read()?;
+        if let Some([l,r])=levels{
+            exchange(&frame(1,l,r),&[0x25,1,13,1])?;
+            values=read()?;
+        }
+        values
+    };
+    if levels.is_some_and(|wanted|wanted!=actual){return Err("Vibration readback differs".into());}
+    Ok(actual)
 }

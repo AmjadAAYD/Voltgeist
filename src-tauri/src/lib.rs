@@ -3,6 +3,7 @@ mod discord_rpc;
 mod driver_setup;
 mod guide_daemon;
 mod media_session;
+mod desktop;
 mod overlay;
 mod taskbar;
 mod tray;
@@ -30,7 +31,8 @@ use tray::{
 use voltgeist_agent::{recommend_for_prompt_with_standby, AgentResponse};
 use voltgeist_community::{
     validate_avatar_bytes, AvatarValidationResult, CommunityActionResult, CommunityFeedResponse,
-    CommunityStore, IdentityVaultProfile, PublicChatMessage, WorkerHttpResponse,
+    CommunityItemComment, CommunityStore, IdentityVaultProfile, PublicChatMessage,
+    WorkerHttpResponse,
 };
 use voltgeist_protocol::discovery::DiscoveryPreset;
 use voltgeist_protocol::models::{controller_catalog, make_slot, make_slot_with_link};
@@ -75,11 +77,12 @@ use voltgeist_transport::{
     apply_lighting_fast_ble, apply_studio_ble_transaction, apply_x10_studio_ble,
     build_discovery_probe_sequence, cached_ble_telemetry, cached_gamesir_telemetry,
     cached_x10_telemetry, clear_cached_ble_telemetry, clear_cached_gamesir_telemetry,
-    clear_cached_x10_telemetry, close_gamesir_rumble_stream_hid, enumerate_pnp_instance_ids,
-    find_first_connected_slot, gamesir_calibration_hid, gamesir_rumble_test_hid,
+    clear_cached_x10_telemetry, close_gamesir_rumble_stream_hid, detect_official_gamesir_app,
+    enumerate_gamesir_passive, enumerate_pnp_instance_ids,
+    gamesir_calibration_hid, gamesir_rumble_test_hid,
     gamesir_switch_profile_hid, match_os_battery_for_model, poll_gamesir_telemetry_fast,
     poll_keylinker_battery_fast, poll_x10_battery_fast, poll_xinput_slot, probe_d10_winusb,
-    probe_gamesir_hid, probe_screen_com_ports_live, publish_live_audio_rgb_metrics,
+    probe_gamesir_hid, probe_screen_com_ports_live,
     publish_live_screen_rgb, pulse_d10_winusb_rumble, pulse_gamesir_rumble_hid,
     pulse_xinput_rumble, read_controller_lighting_ble, read_controller_macros_ble,
     read_gamesir_bank_hid, read_gamesir_home_ring_hid, read_gamesir_lighting_hid,
@@ -105,7 +108,7 @@ struct AppStore {
     pc_mode_engine: Arc<Mutex<PcModeEngine>>,
     pc_mode_runtime: Arc<Mutex<PcModeRuntime>>,
     wasapi_runtime: Arc<Mutex<WasapiHapticsRuntime>>,
-    diagnostics: Arc<Mutex<TesterDiagnosticsEngine>>,
+    diagnostics: Arc<Mutex<[TesterDiagnosticsEngine; 4]>>,
     community: Arc<Mutex<CommunityStore>>,
     discord_rpc: Arc<DiscordRpcManager>,
     tray_controller: Arc<TrayController>,
@@ -523,6 +526,12 @@ fn detect_live_slots() -> Vec<PlayerSlot> {
     build_slots_from_report(&hw)
 }
 
+fn pro_ble_name(name: &str) -> bool {
+    let compact: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let lower = compact.to_ascii_lowercase();
+    lower.contains("x20pro") || lower.contains("xpert2")
+}
+
 fn build_slots_from_report(hw: &LiveHardwareReport) -> Vec<PlayerSlot> {
     let mut slots = Vec::new();
     let gamesir_inferred: Option<(ControllerModelId, u16)> = hw.usb_links.iter().find_map(|u| {
@@ -536,27 +545,34 @@ fn build_slots_from_report(hw: &LiveHardwareReport) -> Vec<PlayerSlot> {
         gamesir_device_from_vid_pid(0x3537, pid).map(|d| (d.model_id, d.max_polling_hz))
     });
 
-    let inferred_model = if let Some((gs, _)) = gamesir_inferred {
+    let eight = voltgeist_transport::eightbitdo_hid::single_xinput_candidate(hw.usb_links.iter().map(|u|u.instance_id.as_str()), hw.xinput_slots.iter().filter(|x|x.connected).count());
+    // A USB device list cannot establish which of several XInput players owns it.
+    let ambiguous = hw.xinput_slots.iter().filter(|s| s.connected).count() > 1
+        || hw.usb_links.len() > 1;
+    let inferred_model = if ambiguous {
+        ControllerModelId::GenericXinput
+    } else if let Some(model) = eight {
+        model
+    } else if let Some((gs, _)) = gamesir_inferred {
         gs
-    } else if hw
-        .usb_links
-        .iter()
-        .any(|u| u.instance_id.to_ascii_uppercase().contains("2131"))
-    {
+    } else if hw.usb_links.iter().any(|u| {
+        let up = u.instance_id.to_ascii_uppercase();
+        up.contains("VID_413D&PID_2131") || (up.contains("VID_EEEF") && up.contains("PID_268A"))
+    }) {
         ControllerModelId::X20Pro
     } else if hw
         .usb_links
         .iter()
         .any(|u| {
             let up = u.instance_id.to_ascii_uppercase();
-            up.contains("D10") || up.contains("2345&PID_E062") || up.contains("2133") || up.contains("3109")
+            up.contains("D10") || up.contains("2345&PID_E062") || up.contains("2133")
         })
     {
         ControllerModelId::D10
     } else if hw
         .ble_devices
         .iter()
-        .any(|b| b.name.to_ascii_lowercase().contains("x20 pro") || b.name.to_ascii_lowercase().contains("xpert2"))
+        .any(|b| pro_ble_name(&b.name))
     {
         ControllerModelId::X20Pro
     } else if hw
@@ -582,10 +598,12 @@ fn build_slots_from_report(hw: &LiveHardwareReport) -> Vec<PlayerSlot> {
         ControllerModelId::GenericXinput
     };
 
-    let inferred_conn = if hw
+    let inferred_conn = if inferred_model.is_eightbitdo() {
+        ConnectionMode::VirtualBridge
+    } else if hw
         .usb_links
         .iter()
-        .any(|u| u.instance_id.to_ascii_uppercase().contains("2131"))
+        .any(|u| u.instance_id.to_ascii_uppercase().contains("VID_413D&PID_2131"))
     {
         ConnectionMode::Dongle24G
     } else if !hw.ble_devices.is_empty() && !hw.xinput_slots.iter().any(|x| x.connected) {
@@ -613,7 +631,9 @@ fn build_slots_from_report(hw: &LiveHardwareReport) -> Vec<PlayerSlot> {
                 x.battery_pct,
                 None,
             );
-            slot.polling_hz = if let Some((_, gs_hz)) = gamesir_inferred {
+            slot.polling_hz = if ambiguous || inferred_model.is_eightbitdo() {
+                0
+            } else if let Some((_, gs_hz)) = gamesir_inferred {
                 gs_hz
             } else if inferred_conn == ConnectionMode::Dongle24G {
                 1000
@@ -641,6 +661,27 @@ fn build_slots_from_report(hw: &LiveHardwareReport) -> Vec<PlayerSlot> {
             slot.transport_label = "GameSir 0xFFF0 HID".into();
             slots.push(slot);
         }
+    }
+
+    // If X20 Pro is booted directly into White Flash Mode (VID_EEEF&PID_268A) with no XInput
+    // interface active, expose Slot 1 as X20 Pro so the 160x80 Screen Director is immediately reachable.
+    let white_flash_present = hw.usb_links.iter().any(|u| {
+        let up = u.instance_id.to_ascii_uppercase();
+        up.contains("VID_EEEF") && up.contains("PID_268A")
+    });
+    if slots.is_empty() && white_flash_present {
+        let mut slot = make_slot_with_link(
+            1,
+            ControllerModelId::X20Pro,
+            None,
+            ConnectionMode::UsbWired,
+            true,
+            None,
+            None,
+        );
+        slot.polling_hz = 0;
+        slot.transport_label = "USB White Flash Mode (160x80 LCD)".into();
+        slots.push(slot);
     }
 
     // Only expose a BLE-only slot if a live advertising BLE peripheral is actively present right now
@@ -678,7 +719,7 @@ fn default_app_state() -> AppState {
         catalog_game_count: get_gamedb_status().total_known_games,
         demo_scenario: "LIVE INPUT".into(),
         protocol_verified: true,
-        milestone: "V0.028".into(),
+        milestone: "V0.029".into(),
     }
 }
 
@@ -742,6 +783,10 @@ fn add_controller_to_slot(
                 .ok_or_else(|| "All 4 player slots (P1-P4) are currently full".to_string())?,
         };
 
+        #[cfg(windows)]
+        voltgeist_transport::windows_gamepad::bind(target_index,None)?;
+        let _ = voltgeist_transport::x01::bind(target_index, None);
+        let connection = if model_id == ControllerModelId::X01 {ConnectionMode::UsbWired} else {connection};
         let slot: PlayerSlot = make_slot(target_index, model_id, nickname, connection);
         state.slots.retain(|s| s.slot_index != target_index);
         state.slots.push(slot);
@@ -769,6 +814,9 @@ fn remove_slot(
     let (was_active, now_empty, snapshot) = {
         let mut state = store.state.lock().map_err(|e| e.to_string())?;
         let was_active = state.active_slot == slot_index;
+        #[cfg(windows)]
+        voltgeist_transport::windows_gamepad::bind(slot_index,None)?;
+        let _ = voltgeist_transport::x01::bind(slot_index,None);
         state.slots.retain(|s| s.slot_index != slot_index);
         if was_active {
             state.active_slot = state.slots.first().map(|s| s.slot_index).unwrap_or(0);
@@ -919,6 +967,90 @@ fn cycle_demo_scenario(
 }
 
 #[tauri::command]
+async fn eightbitdo_candidate(slot_index: u8) -> Result<Option<ControllerModelId>, String> {
+    #[cfg(target_os="linux")]
+    return Ok(voltgeist_transport::linux_pad::device_info(slot_index).and_then(|p|p.model));
+    #[cfg(not(target_os="linux"))]
+    tauri::async_runtime::spawn_blocking(move || {
+        let hw = voltgeist_transport::scan_live_hardware_fast();
+        if !hw.xinput_slots.iter().any(|p| p.slot_index == slot_index && p.connected) {
+            return None;
+        }
+        voltgeist_transport::eightbitdo_hid::single_xinput_candidate(
+            hw.usb_links.iter().map(|link| link.instance_id.as_str()),
+            hw.xinput_slots.iter().filter(|pad| pad.connected).count(),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn eightbitdo_probe() -> Result<Vec<voltgeist_transport::eightbitdo_hid::Interface>,String>{
+    tauri::async_runtime::spawn_blocking(voltgeist_transport::eightbitdo_hid::probe).await.map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn eightbitdo_hid_probe() -> Result<voltgeist_transport::EightBitDoHidProbeReport, String> {
+    tauri::async_runtime::spawn_blocking(voltgeist_transport::probe_eightbitdo_hid)
+        .await
+        .map_err(|e| format!("8BitDo HID probe failed: {e}"))
+}
+
+#[tauri::command]
+async fn eightbitdo_read_profile(
+    model_id: Option<ControllerModelId>,
+) -> Result<voltgeist_transport::EightBitDoHidProfileReadout, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        voltgeist_transport::read_eightbitdo_profile_hid(model_id)
+    })
+    .await
+    .map_err(|e| format!("8BitDo profile read failed: {e}"))?
+}
+
+#[tauri::command]
+async fn eightbitdo_ble_profile(model_id:ControllerModelId,patch:Option<voltgeist_protocol::EightBitDoProfilePatch>)->Result<voltgeist_protocol::EightBitDoProfileSummary,String>{
+    #[cfg(windows)]
+    return voltgeist_transport::eightbitdo_ble::configure(model_id,patch).await;
+    #[cfg(not(windows))]
+    Err("Bluetooth profiles require Windows".into())
+}
+#[tauri::command]
+async fn eightbitdo_control(model_id:ControllerModelId,action:String,motors:[u8;2])->Result<String,String>{
+    tauri::async_runtime::spawn_blocking(move|| voltgeist_transport::eightbitdo_hid::v1_control(model_id,&action,motors)).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+fn eightbitdo_preview_profile(model_id:ControllerModelId,patch:voltgeist_protocol::EightBitDoProfilePatch)->Result<voltgeist_protocol::EightBitDoProfileSummary,String>{
+    use voltgeist_protocol::eightbitdo::{eightbitdo_native_format_for_model,Profile};
+    let fmt=eightbitdo_native_format_for_model(model_id).ok_or("Unsupported profile format")?;
+    let mut profile=Profile::decode(fmt,&vec![0;fmt.size()])?;
+    profile.apply_patch(&patch)?;
+    Ok(Profile::decode(fmt,&profile.encode())?.summary())
+}
+
+#[tauri::command]
+async fn eightbitdo_write_profile(
+    model_id: Option<ControllerModelId>,
+    patch: voltgeist_protocol::EightBitDoProfilePatch,
+) -> Result<voltgeist_transport::EightBitDoHidApplyReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        voltgeist_transport::write_eightbitdo_profile_hid(model_id, patch)
+    })
+    .await
+    .map_err(|e| format!("8BitDo profile write failed: {e}"))?
+}
+
+#[tauri::command]
+async fn eightbitdo_set_led_theme(theme: u8) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        voltgeist_transport::set_eightbitdo_led_theme_hid(theme)
+    })
+    .await
+    .map_err(|e| format!("8BitDo LED theme update failed: {e}"))?
+}
+
+#[tauri::command]
 async fn toggle_eco_mode(
     store: tauri::State<'_, AppStore>,
     slot_index: u8,
@@ -946,7 +1078,7 @@ async fn toggle_eco_mode(
         // Route hardware Eco Mode strictly by brand so EasySMX BLE and GameSir 0xFFF0 HID stay isolated
         if model_id.is_gamesir() {
             let _ = apply_eco_mode_gamesir_hid(model_id, next_eco);
-        } else {
+        } else if !model_id.is_eightbitdo() && !matches!(model_id, ControllerModelId::X01 | ControllerModelId::GenericXinput) {
             let _ = apply_eco_mode_ble(next_eco);
         }
 
@@ -1105,9 +1237,12 @@ fn reconcile_live_hardware_slots(
     // When physical hardware did NOT change, NEVER overwrite a user's manual picker selection.
     for live in &detected {
         if let Some(existing) = state.slots.iter_mut().find(|s| s.slot_index == live.slot_index) {
-            if hw_changed && existing.model_id != live.model_id {
+            #[cfg(windows)]
+            if voltgeist_transport::windows_gamepad::bound(existing.slot_index){continue}
+            if hw_changed && existing.model_id != live.model_id && existing.model_id != ControllerModelId::X01
+                && live.model_id != ControllerModelId::GenericXinput {
                 let preserve_eco = existing.eco_mode;
-                let strong_swap = live.model_id.is_gamesir()
+                let strong_swap = live.model_id.is_gamesir() || live.model_id.is_eightbitdo()
                     || existing.model_id.is_gamesir()
                     || matches!(
                         live.model_id,
@@ -1129,31 +1264,83 @@ fn reconcile_live_hardware_slots(
     }
     state.slots.sort_by_key(|s| s.slot_index);
 
-    let gs_probe_opt = if state.slots.iter().any(|s| s.model_id.is_gamesir()) {
-        Some(probe_gamesir_hid())
+    // Passive zero-I/O GameSir HID enumeration so routine slot sync never sends 0xF2 heartbeats
+    // or steals packets during gameplay or while GameSir Nexus / Connect is open.
+    let gs_passive_opt = if state.slots.iter().any(|s| s.model_id.is_gamesir()) {
+        enumerate_gamesir_passive()
+    } else {
+        None
+    };
+    let gs_official_app = if gs_passive_opt.is_some() {
+        detect_official_gamesir_app()
+    } else {
+        None
+    };
+    let eb_probe_opt = if state.slots.iter().any(|s| s.model_id.is_eightbitdo()) {
+        Some(voltgeist_transport::probe_eightbitdo_hid())
     } else {
         None
     };
     // < 2 ms native Win32 DEVPKEY_Bluetooth_Battery / Linux sysfs power_supply reader
-    // Covers Bluetooth-connected EasySMX (X20, X15, X05 Pro, D10, X10, Dune), GameSir BT, Xbox Series X, DualSense
+    // Covers Bluetooth-connected EasySMX (X20, X15, X05 Pro, D10, X10, Dune), GameSir BT, 8BitDo BT, Xbox Series X, DualSense
     let os_bt_batteries = read_os_bluetooth_controller_batteries();
 
     for slot in &mut state.slots {
+        #[cfg(windows)]
+        if let Some(reading)=voltgeist_transport::windows_gamepad::sample(slot.slot_index){
+            slot.connected=reading.connected;
+            slot.transport_label=if reading.connected {"Windows Gaming Input"}else{"Reconnect in Input check"}.into();
+            slot.battery_pct=None;
+            slot.battery_label="Unavailable".into();
+            continue;
+        }
+        if cfg!(windows) && slot.model_id == ControllerModelId::X01 {
+            slot.connected=voltgeist_transport::x01::snapshot(slot.slot_index).is_some();
+            slot.battery_pct=None;
+            slot.battery_label="Wired".into();
+            slot.transport_label=if slot.connected {"USB · XUSB".into()}else{"Select wired input in Studio".into()};
+            continue;
+        }
         let xi_snap = hw
             .xinput_slots
             .iter()
             .find(|x| x.slot_index == slot.slot_index && x.connected);
         let xi_connected = xi_snap.is_some();
         // NEVER infer connected=true from stale offline Windows PnP ghosts; require live advertisement!
-        let ble_connected = !slot.model_id.is_gamesir() && hw.ble_devices.iter().any(|b| b.present);
+        let ble_connected = slot.model_id != ControllerModelId::X01 && !slot.model_id.is_eightbitdo() && !slot.model_id.is_gamesir() && hw.ble_devices.iter().any(|b| b.present);
         let gs_connected = slot.model_id.is_gamesir()
-            && gs_probe_opt.as_ref().map(|p| p.connected).unwrap_or(false);
-        let connected = xi_connected || ble_connected || gs_connected;
+            && gs_passive_opt
+                .as_ref()
+                .is_some_and(|(model, _, _, _)| *model == Some(slot.model_id));
+        let eb_connected = slot.model_id.is_eightbitdo()
+            && eb_probe_opt.as_ref().is_some_and(|p| p.connected && p.model_id == Some(slot.model_id));
+        let white_flash_connected = slot.model_id == ControllerModelId::X20Pro
+            && hw.usb_links.iter().any(|u| {
+                let up = u.instance_id.to_ascii_uppercase();
+                up.contains("VID_EEEF") && up.contains("PID_268A")
+            });
+        let connected = xi_connected || ble_connected || gs_connected || eb_connected || white_flash_connected;
         slot.connected = connected;
         slot.transport_label = if !connected {
             "Not detected".into()
+        } else if white_flash_connected && !xi_connected {
+            "USB White Flash Mode (160x80 LCD)".into()
+        } else if eb_connected && eb_probe_opt.as_ref().is_some_and(|p| p.native_supported) {
+            if cfg!(target_os = "linux") {
+                format!("8BitDo Native HID · Linux P{}", slot.slot_index)
+            } else {
+                format!("8BitDo Native HID · P{}", slot.slot_index)
+            }
+        } else if cfg!(target_os="linux") && xi_connected {
+            format!("Linux evdev P{}",slot.slot_index)
+        } else if slot.model_id.is_eightbitdo() {
+            format!("XInput P{} · PC Mode", slot.slot_index)
         } else if gs_connected {
-            "GameSir 0xFFF0 HID".into()
+            if let Some(app_name) = gs_official_app {
+                format!("XInput · Paused for {app_name}")
+            } else {
+                "GameSir 0xFFF0 HID".into()
+            }
         } else if xi_connected && ble_connected {
             match slot.connection {
                 ConnectionMode::Dongle24G => "2.4 GHz + BLE Ready".into(),
@@ -1174,6 +1361,9 @@ fn reconcile_live_hardware_slots(
         let hw_tel = if connected {
             if slot.model_id.is_gamesir() {
                 cached_gamesir_telemetry()
+            } else if slot.model_id.is_eightbitdo() {
+                voltgeist_transport::cached_eightbitdo_telemetry()
+                    .map(|(bat, fw)| (bat, false, fw))
             } else {
                 match slot.model_id {
                     ControllerModelId::X20Pro
@@ -1183,8 +1373,7 @@ fn reconcile_live_hardware_slots(
                     ControllerModelId::X15
                     | ControllerModelId::X05Pro
                     | ControllerModelId::D10
-                    | ControllerModelId::Dune
-                    | ControllerModelId::GenericXinput => cached_ble_telemetry(),
+                    | ControllerModelId::Dune => cached_ble_telemetry(),
                     _ => None,
                 }
             }
@@ -1219,7 +1408,7 @@ fn reconcile_live_hardware_slots(
                 Some(p) => format!("{p}%"),
                 None if is_charging => "Charging".into(),
                 None if wired_only_gamesir => "Wired".into(),
-                None if slot.connection == ConnectionMode::Dongle24G
+                None if (slot.connection == ConnectionMode::Dongle24G || slot.model_id.is_eightbitdo())
                     && snap.battery_kind == "Wired" =>
                 {
                     // 2.4 GHz USB receivers masquerade as "Wired" to XInput; never claim Wired on a wireless dongle.
@@ -1235,7 +1424,7 @@ fn reconcile_live_hardware_slots(
                     slot.firmware = fw.clone();
                 }
             }
-            if slot.polling_hz == 0 {
+            if slot.polling_hz == 0 && !slot.model_id.is_eightbitdo() {
                 slot.polling_hz = if matches!(
                     slot.model_id,
                     ControllerModelId::GamesirG7Pro8k | ControllerModelId::GamesirTarantulaPro8k
@@ -1361,8 +1550,8 @@ async fn install_github_update(release: UpdateRelease) -> Result<UpdateInstallRe
 
 #[tauri::command]
 fn restart_after_update(app: tauri::AppHandle) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    std::process::Command::new(&exe)
+    let exe = voltgeist_protocol::updater::installed_path().ok_or("No verified update pending")?;
+    std::process::Command::new(exe)
         .spawn()
         .map_err(|e| format!("Failed to relaunch updated binary: {e}"))?;
     app.exit(0);
@@ -1467,6 +1656,56 @@ async fn upload_screen_animation(
     .map_err(|e| format!("Screen animation upload task failed: {e}"))?
 }
 
+fn base64_decode_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\r' | b'\n' | b' ' => continue,
+            _ => return Err("Invalid base64 byte in screen animation payload".into()),
+        };
+        buf = (buf << 6) | u32::from(val);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn upload_screen_animation_b64(
+    frames_b64: String,
+    frame_count: usize,
+    delay_ms: u32,
+    port_override: Option<String>,
+) -> Result<ScreenUploadReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = base64_decode_bytes(&frames_b64)?;
+        let frame_bytes = (voltgeist_protocol::SCREEN_WIDTH as usize)
+            * (voltgeist_protocol::SCREEN_HEIGHT as usize)
+            * 4;
+        if frame_count == 0 || raw.len() != frame_count.saturating_mul(frame_bytes) {
+            return Err(format!(
+                "Packed animation byte length mismatch: expected {} bytes for {frame_count} frame(s), got {}",
+                frame_count.saturating_mul(frame_bytes),
+                raw.len()
+            ));
+        }
+        let frames: Vec<Vec<u8>> = raw.chunks_exact(frame_bytes).map(|c| c.to_vec()).collect();
+        upload_animation_to_x20_pro_screen(&frames, delay_ms, port_override.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Packed screen animation upload task failed: {e}"))?
+}
+
 fn base64_encode_bytes(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
@@ -1523,7 +1762,7 @@ async fn fetch_screen_asset_data_uri(url: String) -> Result<String, String> {
             "--max-time",
             "15",
             "-H",
-            "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Voltgeist/0.028",
+            "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) Voltgeist/0.029",
             &trimmed,
         ]);
         #[cfg(target_os = "windows")]
@@ -1641,8 +1880,11 @@ async fn read_controller_macros(
                 .find(|s| s.slot_index == slot_index)
                 .map(|s| s.model_id)
         })
-        .unwrap_or(ControllerModelId::X20Pro);
+        .ok_or("Select a player before reading macros")?;
 
+    if model_id.is_eightbitdo() || matches!(model_id,ControllerModelId::X01 | ControllerModelId::GenericXinput) {
+        return Err("This controller uses local PC profiles. Onboard macro reads are unavailable.".into());
+    }
     if model_id == ControllerModelId::D10 {
         return Ok(ControllerMacrosReadout {
             connected: false,
@@ -1771,6 +2013,16 @@ async fn ble_read_controller_lighting(
     Ok(readout)
 }
 
+fn active_slot_model_id(store: &tauri::State<'_, AppStore>) -> Option<ControllerModelId> {
+    store.state.lock().ok().and_then(|st| {
+        st.slots
+            .iter()
+            .find(|s| s.slot_index == st.active_slot)
+            .or_else(|| st.slots.first())
+            .map(|s| s.model_id)
+    })
+}
+
 #[tauri::command]
 async fn ble_apply_lighting_fast(
     store: tauri::State<'_, AppStore>,
@@ -1778,21 +2030,30 @@ async fn ble_apply_lighting_fast(
     mode_label: String,
     brightness_pct: u8,
 ) -> Result<FastLightingApplyReport, String> {
-    let is_gamesir = store
-        .state
-        .lock()
-        .ok()
-        .and_then(|st| st.slots.first().map(|s| s.model_id.is_gamesir()))
-        .unwrap_or(false);
+    RGB_FEEDER_GEN.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut w) = store.wasapi_runtime.lock() {
+        w.stop_audio_metering_if_owned();
+    }
+    let active_model = active_slot_model_id(&store);
     tauri::async_runtime::spawn_blocking(move || {
-        if is_gamesir {
-            let rep = apply_gamesir_rgb_fast_hid(&hex_color, &mode_label, brightness_pct);
-            return Ok(FastLightingApplyReport {
-                applied: rep.hardware_written,
-                skipped_unchanged: false,
-                elapsed_ms: 4,
-                summary: rep.summary,
-            });
+        if let Some(model) = active_model {
+            if model.is_gamesir() {
+                let rep = apply_gamesir_rgb_fast_hid(&hex_color, &mode_label, brightness_pct);
+                return Ok(FastLightingApplyReport {
+                    applied: rep.hardware_written,
+                    skipped_unchanged: false,
+                    elapsed_ms: 4,
+                    summary: rep.summary,
+                });
+            }
+            if model.is_eightbitdo() || model == ControllerModelId::X01 {
+                return Ok(FastLightingApplyReport {
+                    applied: false,
+                    skipped_unchanged: true,
+                    elapsed_ms: 0,
+                    summary: "Use the model's native Onboard controls for LED configuration.".into(),
+                });
+            }
         }
         apply_lighting_fast_ble(&hex_color, &mode_label, brightness_pct)
     })
@@ -1809,6 +2070,11 @@ async fn ble_start_rgb_effect(
 ) -> Result<String, String> {
     let gen = RGB_FEEDER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let effect_lower = config.effect.trim().to_ascii_lowercase();
+    if effect_lower != "audio_reactive" {
+        if let Ok(mut w) = store.wasapi_runtime.lock() {
+            w.stop_audio_metering_if_owned();
+        }
+    }
     if effect_lower == "screen_ambient" {
         std::thread::spawn(move || {
             while RGB_FEEDER_GEN.load(Ordering::SeqCst) == gen {
@@ -1817,52 +2083,39 @@ async fn ble_start_rgb_effect(
                 let g = ((u16::from(sample.left_g) + u16::from(sample.right_g)) / 2) as u8;
                 let b = ((u16::from(sample.left_b) + u16::from(sample.right_b)) / 2) as u8;
                 publish_live_screen_rgb(r, g, b);
-                std::thread::sleep(std::time::Duration::from_millis(120));
+                std::thread::sleep(std::time::Duration::from_millis(85));
             }
         });
     } else if effect_lower == "audio_reactive" {
-        let wasapi_arc = Arc::clone(&store.wasapi_runtime);
-        std::thread::spawn(move || {
-            while RGB_FEEDER_GEN.load(Ordering::SeqCst) == gen {
-                if let Ok(w) = wasapi_arc.lock() {
-                    let st = w.status();
-                    if let Some(tel) = st.last_telemetry {
-                        let a = tel.analysis;
-                        let rms = (f32::from(a.audio_rms_pct) / 100.0).clamp(0.0, 1.0);
-                        let bass = (f32::from(a.left_grip_out) / 100.0).clamp(0.0, 1.0);
-                        let mid = (f32::from(a.right_grip_out) / 100.0).clamp(0.0, 1.0);
-                        let treble = (f32::from(a.right_trig_out) / 100.0).clamp(0.0, 1.0);
-                        publish_live_audio_rgb_metrics(rms, bass, mid, treble);
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(65));
-            }
-        });
+        // Ensure live WASAPI audio loopback metering is active even when Universal Haptics is OFF.
+        if let Ok(mut w) = store.wasapi_runtime.lock() {
+            w.ensure_audio_metering();
+        }
     }
-    let is_gamesir = store
-        .state
-        .lock()
-        .ok()
-        .and_then(|st| st.slots.first().map(|s| s.model_id.is_gamesir()))
-        .unwrap_or(false);
-    if is_gamesir {
-        return tauri::async_runtime::spawn_blocking(move || {
-            let mode = if config.effect.to_ascii_lowercase().contains("rainbow") {
-                "Rainbow"
-            } else if config.effect.to_ascii_lowercase().contains("fade")
-                || config.effect.to_ascii_lowercase().contains("pulse")
-            {
-                "Breathe"
-            } else if config.effect.to_ascii_lowercase().contains("jump") {
-                "Cycle"
-            } else {
-                "Solid"
-            };
-            let rep = apply_gamesir_rgb_fast_hid(&config.color_hex, mode, config.brightness);
-            Ok(rep.summary)
-        })
-        .await
-        .map_err(|e| format!("GameSir RGB write failed: {e}"))?;
+    let active_model = active_slot_model_id(&store);
+    if let Some(model) = active_model {
+        if model.is_gamesir() {
+            return tauri::async_runtime::spawn_blocking(move || {
+                let mode = if config.effect.to_ascii_lowercase().contains("rainbow") {
+                    "Rainbow"
+                } else if config.effect.to_ascii_lowercase().contains("fade")
+                    || config.effect.to_ascii_lowercase().contains("pulse")
+                {
+                    "Breathe"
+                } else if config.effect.to_ascii_lowercase().contains("jump") {
+                    "Cycle"
+                } else {
+                    "Solid"
+                };
+                let rep = apply_gamesir_rgb_fast_hid(&config.color_hex, mode, config.brightness);
+                Ok(rep.summary)
+            })
+            .await
+            .map_err(|e| format!("GameSir RGB write failed: {e}"))?;
+        }
+        if model.is_eightbitdo() || model == ControllerModelId::X01 {
+            return Ok("Live BLE RGB effects are not used on this controller.".into());
+        }
     }
     tauri::async_runtime::spawn_blocking(move || start_rgb_effect_stream_ble(config))
         .await
@@ -1943,6 +2196,19 @@ async fn gamesir_write_lighting(
 }
 
 #[tauri::command]
+async fn nova_vibration(supernova:bool,levels:Option<[u8;2]>)->Result<[u8;2],String>{
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move||voltgeist_transport::gamesir_hid::nova_vibration(supernova,levels)).await.map_err(|e|e.to_string())?;
+    #[cfg(not(windows))]
+    Err("Nova configuration requires Windows".into())
+}
+
+#[tauri::command]
+fn gamesir_preview_profile(payload:GameSirFullApplyPayload)->Vec<voltgeist_protocol::gamesir::GameSirRegWrite>{
+    voltgeist_protocol::gamesir::compile_gamesir_register_writes(payload.model_id,&payload)
+}
+
+#[tauri::command]
 async fn gamesir_apply_full_config(
     payload: GameSirFullApplyPayload,
 ) -> Result<GameSirHidApplyReport, String> {
@@ -2002,9 +2268,12 @@ async fn gamesir_calibration_cmd(state: u8) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn ble_stop_rgb_effect() -> Result<(), String> {
+fn ble_stop_rgb_effect(store: tauri::State<'_, AppStore>) -> Result<(), String> {
     RGB_FEEDER_GEN.fetch_add(1, Ordering::SeqCst);
     stop_rgb_effect_stream_ble();
+    if let Ok(mut w) = store.wasapi_runtime.lock() {
+        w.stop_audio_metering_if_owned();
+    }
     Ok(())
 }
 
@@ -2039,13 +2308,88 @@ async fn community_send_channel_chat(
     reply_to_author: Option<String>,
     reply_to_snippet: Option<String>,
 ) -> Result<Vec<PublicChatMessage>, String> {
+    let _ = author;
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let author = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         hub.send_channel_message(&channel_id, &author, &body, reply_to_author, reply_to_snippet)
     })
     .await
     .map_err(|e| format!("Send chat failed: {e}"))?
+}
+
+#[tauri::command]
+async fn community_admin_visible(store: tauri::State<'_, AppStore>) -> Result<bool,String> {
+    let comm=Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        let hub=comm.lock().map_err(|e|e.to_string())?;
+        Ok(hub.admin_visible())
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn community_delete_chat(
+    store: tauri::State<'_, AppStore>,
+    message_id: String,
+) -> Result<(), String> {
+    let comm = Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut hub = comm.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
+        hub.delete_message(&message_id)
+    })
+    .await
+    .map_err(|e| format!("Delete failed: {e}"))?
+}
+
+#[tauri::command]
+async fn community_list_comments(
+    store: tauri::State<'_, AppStore>,
+    item_id: String,
+) -> Result<Vec<CommunityItemComment>, String> {
+    let comm = Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        let hub = comm.lock().map_err(|e| e.to_string())?;
+        hub.list_item_comments(&item_id)
+    })
+    .await
+    .map_err(|e| format!("Comment load failed: {e}"))?
+}
+
+#[tauri::command]
+async fn community_add_comment(
+    store: tauri::State<'_, AppStore>,
+    item_id: String,
+    body: String,
+) -> Result<Vec<CommunityItemComment>, String> {
+    let comm = Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        let hub = comm.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
+        hub.add_item_comment(&item_id, &body)
+    })
+    .await
+    .map_err(|e| format!("Comment post failed: {e}"))?
+}
+
+#[tauri::command]
+async fn community_delete_comment(
+    store: tauri::State<'_, AppStore>,
+    comment_id: String,
+) -> Result<(), String> {
+    let comm = Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        let hub = comm.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
+        hub.delete_item_comment(&comment_id)
+    })
+    .await
+    .map_err(|e| format!("Comment delete failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2057,6 +2401,8 @@ async fn community_react_chat(
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         hub.react_to_message(&message_id, &emoji)
     })
     .await
@@ -2075,6 +2421,22 @@ async fn community_claim_handle(
     })
     .await
     .map_err(|e| format!("Claim handle failed: {e}"))?
+}
+
+#[tauri::command]
+async fn submit_wallpaper(store: tauri::State<'_, AppStore>, game:String, image:String) -> Result<String,String> {
+    let community=Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        community.lock().map_err(|e|e.to_string())?.submit_wallpaper(&game,image)
+    }).await.map_err(|e|format!("Submission failed: {e}"))?
+}
+
+#[tauri::command]
+async fn community_update_picture(store: tauri::State<'_, AppStore>, uid: String, png: Vec<u8>) -> Result<IdentityVaultProfile,String> {
+    let community=Arc::clone(&store.community);
+    tauri::async_runtime::spawn_blocking(move || {
+        community.lock().map_err(|e|e.to_string())?.update_picture(&uid,&png)
+    }).await.map_err(|e|format!("Picture sync failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2221,18 +2583,44 @@ async fn scan_live_hardware() -> Result<LiveHardwareReport, String> {
         .map_err(|e| format!("Hardware scan failed: {e}"))
 }
 
-#[tauri::command]
-async fn poll_xinput_state(slot_index: u8) -> Result<XInputSnapshot, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let snap = poll_xinput_slot(slot_index.clamp(1, 4));
-        if snap.connected {
-            snap
-        } else {
-            find_first_connected_slot(None).unwrap_or(snap)
-        }
+fn player_snapshot(store: &AppStore, slot_index: u8) -> Result<XInputSnapshot, String> {
+    let x01 = store.state.lock().map_err(|e| e.to_string())?.slots.iter()
+        .any(|s| s.slot_index == slot_index && s.model_id == ControllerModelId::X01);
+    Ok(if x01 {
+        voltgeist_transport::x01::snapshot(slot_index).unwrap_or_else(|| XInputSnapshot::disconnected(slot_index))
+    } else {
+        poll_xinput_slot(slot_index)
     })
+}
+
+#[tauri::command]
+fn windows_sources()->Result<serde_json::Value,String>{
+    #[cfg(windows)]
+    return Ok(serde_json::json!(voltgeist_transport::windows_gamepad::list()?));
+    #[cfg(not(windows))]
+    Ok(serde_json::json!([]))
+}
+
+#[tauri::command]
+fn windows_bind(store:tauri::State<'_,AppStore>,slot_index:u8,id:Option<String>)->Result<(),String>{
+    #[cfg(windows)]
+    {
+        let state=store.state.lock().map_err(|e|e.to_string())?;
+        let slot=state.slots.iter().find(|s|s.slot_index==slot_index).ok_or("Choose a player first")?;
+        if slot.native_supported {return Err("Use this model's dedicated transport.".into())}
+        voltgeist_transport::windows_gamepad::bind(slot_index,id)?;
+        let _=voltgeist_transport::x01::bind(slot_index,None);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("Use Linux input routing.".into())
+}
+
+#[tauri::command]
+async fn poll_xinput_state(app: tauri::AppHandle, slot_index: u8) -> Result<XInputSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || player_snapshot(&app.state::<AppStore>(), slot_index))
     .await
-    .map_err(|e| format!("XInput poll failed: {e}"))
+    .map_err(|e| format!("Input poll failed ({e})"))?
 }
 
 #[tauri::command]
@@ -2252,7 +2640,11 @@ async fn send_rumble_pulse(
             .iter()
             .find(|s| s.slot_index == slot_index)
             .map(|s| (s.eco_mode, Some(s.model_id)))
-            .unwrap_or((false, None));
+            .ok_or("Choose a player before testing rumble")?;
+        #[cfg(windows)]
+        if model_id == Some(ControllerModelId::X01) && !voltgeist_transport::windows_gamepad::bound(slot_index) {
+            return Err("The X01 reader is input only.".into());
+        }
         if eco_locked {
             return Err("Eco Saver is enabled on this controller; unlock Eco Mode before sending rumble pulses.".into());
         }
@@ -2264,7 +2656,7 @@ async fn send_rumble_pulse(
         match pulse_xinput_rumble(slot_index.clamp(1, 4), left_pct, right_pct, duration_ms) {
             Ok(msg) => Ok(msg),
             Err(reason) => {
-                if model_id.map(|m| m.is_gamesir()).unwrap_or(false) {
+                if !cfg!(target_os="linux") && model_id.map(|m| m.is_gamesir()).unwrap_or(false) {
                     if let Ok(msg) = pulse_gamesir_rumble_hid(left_pct, right_pct, u32::from(duration_ms)) {
                         return Ok(msg);
                     }
@@ -2274,7 +2666,7 @@ async fn send_rumble_pulse(
                         return Ok(msg);
                     }
                 }
-                Ok(reason)
+                Err(reason)
             }
         }
     })
@@ -2342,23 +2734,15 @@ async fn apply_studio_config(
     tauri::async_runtime::spawn_blocking(move || {
         let pc_mode_active = pc_rt_arc
             .lock()
-            .map(|rt| rt.is_running())
+            .map(|rt| rt.running_for(slot_index))
             .unwrap_or(false);
         let state = state_arc.lock().map_err(|e| e.to_string())?;
         let slot = state
             .slots
             .iter()
             .find(|s| s.slot_index == slot_index)
-            .or_else(|| state.slots.first())
             .cloned()
-            .unwrap_or_else(|| {
-                make_slot(
-                    slot_index.clamp(1, 4),
-                    ControllerModelId::X20Pro,
-                    None,
-                    ConnectionMode::Dongle24G,
-                )
-            });
+            .ok_or_else(|| format!("Player {slot_index} is no longer assigned"))?;
         drop(state);
 
         let mut snap = create_backup_snapshot(
@@ -2387,11 +2771,18 @@ async fn apply_studio_config(
         .map_err(|e| e.to_string())?;
 
         // Route hardware Apply strictly according to each controller's real transport!
-        if !slot.native_supported || pc_mode_active {
-            report.summary = format!(
-                "Saved & active in PC Mode virtual bridge for {} (no controller flash touched)",
-                slot.display_name
-            );
+        if slot.model_id.is_eightbitdo() || slot.model_id == ControllerModelId::X01 {
+            report.summary = if pc_mode_active { "Local profile saved. PC Mode is running." } else { "Local profile saved. Enable PC Mode to use it." }.into();
+            return Ok(report);
+        }
+        if !slot.native_supported || pc_mode_active || !slot.connected {
+            report.summary = if pc_mode_active {
+                "Profile saved locally. Check PC Mode for output status.".into()
+            } else if !slot.connected {
+                "Profile saved locally. Connect the controller to apply.".into()
+            } else {
+                "Profile saved locally. Enable PC Mode to use it.".into()
+            };
             return Ok(report);
         }
 
@@ -2469,6 +2860,74 @@ fn get_pc_mode_status(store: tauri::State<'_, AppStore>) -> Result<PcModeStatusR
     Ok(eng.status_report())
 }
 
+fn scope_pc_input(state:&AppState,slot:u8,config:&mut PcModeConfig) {
+    let model = state.slots.iter().find(|s|s.slot_index==slot).map(|s|s.model_id);
+    if model!=Some(ControllerModelId::GamesirG7Pro8k) || !matches!(config.g7_output_bits,Some(8..=12)) {
+        config.g7_output_bits=None;
+    }
+    #[cfg(target_os="linux")]
+    {
+        let input=match config.mouse_source_slot.as_str() {
+            "XInput 1"=>1,"XInput 2"=>2,"XInput 3"=>3,"XInput 4"=>4,_=>slot,
+        };
+        config.linux_rumble &= !state.slots.iter().any(|s|(s.slot_index==slot || s.slot_index==input) && s.eco_mode);
+    }
+    config.x01_slot=(model==Some(ControllerModelId::X01)).then_some(slot);
+}
+
+#[cfg(target_os="linux")]
+fn gamescope_session()->bool {
+    std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some() ||
+    std::env::var("VOLTGEIST_GAMESCOPE").as_deref()==Ok("1") ||
+    ["XDG_CURRENT_DESKTOP","XDG_SESSION_DESKTOP"].iter().any(|name|
+        std::env::var(name).unwrap_or_default().to_lowercase().contains("gamescope"))
+}
+
+#[tauri::command]
+fn linux_input_status(slot_index:u8)->serde_json::Value{
+    #[cfg(target_os="linux")]
+    {
+        let deck=std::env::var("SteamDeck").as_deref()==Ok("1") ||
+            matches!(std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default().trim(),"Jupiter"|"Galileo");
+        let wayland=std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var("XDG_SESSION_TYPE").as_deref()==Ok("wayland");
+        serde_json::json!({
+            "deck":deck,"gamescope":gamescope_session(),"wayland":wayland,
+            "device":voltgeist_transport::linux_pad::device_info(slot_index)
+        })
+    }
+    #[cfg(not(target_os="linux"))]
+    {let _=slot_index;serde_json::Value::Null}
+}
+
+#[tauri::command]
+async fn x01_devices() -> Result<Vec<String>,String> {
+    tauri::async_runtime::spawn_blocking(voltgeist_transport::x01::candidates)
+        .await.map_err(|err|err.to_string())
+}
+
+#[tauri::command]
+async fn x01_bind(store:tauri::State<'_,AppStore>,slot_index:u8,instance:Option<String>) -> Result<(),String> {
+    let state=Arc::clone(&store.state);
+    tauri::async_runtime::spawn_blocking(move || {
+        let st=state.lock().map_err(|e|e.to_string())?;
+        if !st.slots.iter().any(|s|s.slot_index==slot_index && s.model_id==ControllerModelId::X01) {
+            return Err("Assign the X01 in Studio first.".into())
+        }
+        #[cfg(windows)]
+        voltgeist_transport::windows_gamepad::bind(slot_index,None)?;
+        voltgeist_transport::x01::bind(slot_index,instance)
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn x01_input(slot_index:u8) -> Result<serde_json::Value,String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let input=voltgeist_transport::x01::snapshot(slot_index);
+        let instance=voltgeist_transport::x01::selected(slot_index);
+        serde_json::json!({"instance":instance,"input":input})
+    }).await.map_err(|e|e.to_string())
+}
+
 #[tauri::command]
 async fn configure_pc_mode(
     store: tauri::State<'_, AppStore>,
@@ -2478,17 +2937,20 @@ async fn configure_pc_mode(
     let eng_arc = Arc::clone(&store.pc_mode_engine);
     let rt_arc = Arc::clone(&store.pc_mode_runtime);
     tauri::async_runtime::spawn_blocking(move || {
-        let active_slot = state_arc
-            .lock()
-            .map(|s| s.active_slot.clamp(1, 4))
-            .unwrap_or(1);
+        let mut config=config;
+        let active_slot={
+            let state=state_arc.lock().map_err(|e|e.to_string())?;
+            let slot=state.active_slot.clamp(1,4);
+            scope_pc_input(&state,slot,&mut config);
+            slot
+        };
         let report = {
             let mut eng = eng_arc.lock().map_err(|e| e.to_string())?;
             eng.set_config(config.clone())
         };
         let mut rt = rt_arc.lock().map_err(|e| e.to_string())?;
         if config.enabled || config.mouse_enabled {
-            if rt.is_running() {
+            if rt.running_for(active_slot) {
                 rt.update_config(config);
             } else {
                 rt.start(active_slot, config);
@@ -2538,7 +3000,7 @@ fn step_virtual_bridge_preview(
     store: tauri::State<'_, AppStore>,
     slot_index: u8,
 ) -> Result<VirtualControllerFrame, String> {
-    let snap = poll_xinput_slot(slot_index);
+    let snap = player_snapshot(&store, slot_index)?;
     let mut eng = store.pc_mode_engine.lock().map_err(|e| e.to_string())?;
     Ok(eng.process_snapshot(&snap, (0.0, 0.0)))
 }
@@ -2598,6 +3060,7 @@ fn get_diagnostics_metrics(
     slot_index: u8,
 ) -> Result<TesterMetricsReport, String> {
     let diag = store.diagnostics.lock().map_err(|e| e.to_string())?;
+    let diag = diag.get(slot_index.wrapping_sub(1) as usize).ok_or("Invalid player")?;
     Ok(diag.report(slot_index))
 }
 
@@ -2607,8 +3070,9 @@ fn record_tester_sample(
     slot_index: u8,
     delta_ms: Option<f32>,
 ) -> Result<TesterMetricsReport, String> {
-    let snap = poll_xinput_slot(slot_index);
+    let snap = player_snapshot(&store, slot_index)?;
     let mut diag = store.diagnostics.lock().map_err(|e| e.to_string())?;
+    let diag = diag.get_mut(slot_index.wrapping_sub(1) as usize).ok_or("Invalid player")?;
     Ok(diag.record_sample(&snap, delta_ms))
 }
 
@@ -2618,12 +3082,16 @@ fn run_hardware_calibration(
     slot_index: u8,
     action: String,
 ) -> Result<TesterMetricsReport, String> {
-    let snap = poll_xinput_slot(slot_index);
+    let snap = player_snapshot(&store, slot_index)?;
     let mut diag = store.diagnostics.lock().map_err(|e| e.to_string())?;
+    let diag = diag.get_mut(slot_index.wrapping_sub(1) as usize).ok_or("Invalid player")?;
+    if !snap.connected && action != "reset_tester" {
+        return Err("Connect the selected player first.".into());
+    }
     let report = match action.as_str() {
         "sticks" => diag.calibrate_sticks(&snap),
         "triggers" => diag.calibrate_triggers(&snap),
-        "gyro" => diag.zero_gyro(slot_index),
+        "gyro" => return Err("Gyroscope data is unavailable through XInput.".into()),
         "reset_tester" => diag.reset_session(slot_index),
         other => return Err(format!("Unsupported calibration action '{other}'")),
     };
@@ -2733,9 +3201,12 @@ async fn community_upload_item(
     target_model: Option<String>,
     target_mode: Option<String>,
 ) -> Result<CommunityActionResult, String> {
+    let _ = author;
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let author = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         Ok(hub.upload_item_for_model(
             &account_id,
             &kind,
@@ -2760,6 +3231,8 @@ async fn community_vote_item(
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         Ok(hub.vote_item(&account_id, &item_id))
     })
     .await
@@ -2775,6 +3248,8 @@ async fn community_install_item(
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let _handle = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         Ok(hub.install_item(&account_id, &item_id))
     })
     .await
@@ -2793,9 +3268,12 @@ async fn community_send_chat(
     author: String,
     body: String,
 ) -> Result<Vec<PublicChatMessage>, String> {
+    let _ = author;
     let comm_arc = Arc::clone(&store.community);
     tauri::async_runtime::spawn_blocking(move || {
         let mut hub = comm_arc.lock().map_err(|e| e.to_string())?;
+        let author = hub.get_local_identity().map(|profile| profile.handle)
+            .filter(|h| !h.trim().is_empty()).ok_or_else(|| "Claim a Voltgeist handle first.".to_string())?;
         hub.send_public_chat(&author, &body)
     })
     .await
@@ -2843,6 +3321,11 @@ async fn start_pc_mode_runtime(
     config: PcModeConfig,
 ) -> Result<PcModeRuntimeStatus, String> {
     let rt_arc = Arc::clone(&store.pc_mode_runtime);
+    let mut config=config;
+    {
+        let state=store.state.lock().map_err(|e|e.to_string())?;
+        scope_pc_input(&state,slot_index,&mut config);
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let mut rt = rt_arc.lock().map_err(|e| e.to_string())?;
         Ok(rt.start(slot_index, config))
@@ -3001,8 +3484,8 @@ async fn open_external_url(url: String) -> Result<String, String> {
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", trimmed])
+            std::process::Command::new("explorer.exe")
+                .arg(trimmed)
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| format!("Failed to open link: {e}"))?;
@@ -3010,6 +3493,28 @@ async fn open_external_url(url: String) -> Result<String, String> {
         }
         #[cfg(not(target_os = "windows"))]
         {
+            if trimmed.eq_ignore_ascii_case("ms-settings:bluetooth") {
+                const BT_LAUNCHERS: &[(&str, &[&str])] = &[
+                    ("blueman-manager", &[]),
+                    ("gnome-control-center", &["bluetooth"]),
+                    ("kcmshell6", &["kcm_bluetooth"]),
+                    ("kcmshell5", &["bluedevil"]),
+                    ("systemsettings", &["kcm_bluetooth"]),
+                    ("blueberry", &[]),
+                ];
+                for &(bin, args) in BT_LAUNCHERS {
+                    if std::process::Command::new(bin).args(args).spawn().is_ok() {
+                        return Ok(format!("Opened Linux Bluetooth settings ({bin})"));
+                    }
+                }
+                return Err(
+                    "No desktop Bluetooth manager found. Open Bluetooth in your desktop settings or pair via bluetoothctl."
+                        .into(),
+                );
+            }
+            if trimmed.eq_ignore_ascii_case("ms-settings:gaming-gamebar") {
+                return Err("Xbox Game Bar settings apply to Windows only.".into());
+            }
             if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
                 let _ = std::process::Command::new("xdg-open").arg(trimmed).spawn();
             }
@@ -3131,7 +3636,7 @@ async fn sleep_active_controller(
         if let Some(m) = target_model {
             if m.is_gamesir() {
                 let _ = apply_eco_mode_gamesir_hid(m, true);
-            } else {
+            } else if !m.is_eightbitdo() && !matches!(m, ControllerModelId::X01 | ControllerModelId::GenericXinput) {
                 let _ = apply_eco_mode_ble(true);
             }
         }
@@ -3178,9 +3683,80 @@ async fn resolve_game_art_pool(
     .map_err(|e| format!("Game art pool resolver failed: {e}"))
 }
 
+// Only public Atom feeds selected by the app. Never pass a renderer-supplied URL to curl.
+fn official_channel(channel:&str)->Result<&'static str,String>{
+    Ok(match channel {
+        "GameSir" => "UCNDccbcXX0SqzXNLShdBK2g",
+        "EasySMX" => "UC22V9yNxi2VxSpvzm9xA7dQ",
+        "8BitDo" => "UCq8DaEJTsIzrh0O6nIVzKoQ",
+        _ => return Err("Unknown channel".into()),
+    })
+}
+
 #[tauri::command]
-async fn read_cached_artwork_image(url: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || cache_and_read_artwork_data_uri(&url))
+async fn official_video_details(channel:String,id:String)->Result<serde_json::Value,String>{
+    let owner=official_channel(&channel)?;
+    if id.len()!=11 || !id.bytes().all(|x|x.is_ascii_alphanumeric()||b"-_".contains(&x)){return Err("Invalid video".into())}
+    tauri::async_runtime::spawn_blocking(move||{
+        let mut cmd=std::process::Command::new("curl");
+        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x0800_0000);}
+        let out=cmd.args(["-q","-fsS","--max-time","6","--max-filesize","4194304",&format!("https://www.youtube.com/watch?v={id}")]).output().map_err(|e|e.to_string())?;
+        let html=std::str::from_utf8(&out.stdout).map_err(|_|"Invalid metadata")?;
+        let data=html.split_once("var ytInitialPlayerResponse = ").ok_or("No player metadata")?.1;
+        let v=serde_json::Deserializer::from_str(data).into_iter::<serde_json::Value>().next().ok_or("No details")?.map_err(|_|"Invalid JSON")?;
+        let d=&v["videoDetails"];
+        let seconds=d["lengthSeconds"].as_str().and_then(|s|s.parse::<u32>().ok()).unwrap_or(0);
+        if d["channelId"]!=owner||d["videoId"]!=id||d["isLiveContent"]!=false||d["isLive"]==true||
+            !v["microformat"]["playerMicroformatRenderer"]["liveBroadcastDetails"].is_null()||!(1..=600).contains(&seconds){
+            return Err("Outside news selection".to_string());
+        }
+        let title=d["title"].as_str().ok_or("Missing title")?;
+        let summary=d["shortDescription"].as_str().unwrap_or("").lines().map(str::trim)
+            .filter(|l|l.len()>28&&!l.contains("http")&&!l.starts_with('#')&&!l.eq_ignore_ascii_case(title))
+            .take(2).collect::<Vec<_>>().join(" ");
+        if summary.is_empty(){return Err("Missing description".into())}
+        let mut brief=summary.chars().take(235).collect::<String>();
+        if brief.len()<summary.len(){brief.push('…');}
+        Ok(serde_json::json!({"title":title,"seconds":seconds,"summary":brief}))
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn controller_feed(channel: String) -> Result<String, String> {
+    let id=official_channel(&channel)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new("curl");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let output = cmd.args(["-q", "-fsS", "--proto", "=https", "--max-time", "9",
+            "--max-filesize", "1048576", &format!("https://www.youtube.com/feeds/videos.xml?channel_id={id}")])
+            .output().map_err(|e| e.to_string())?;
+        if !output.status.success() || output.stdout.len() > 1048576 {
+            return Err("Feed unavailable".into());
+        }
+        String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+async fn dashboard_backgrounds(titles: Vec<String>) -> Result<Vec<Vec<voltgeist_protocol::artwork::GameWallpaperItem>>,String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let enabled=voltgeist_protocol::gamedb::load_gamedb_config().enable_launchbox;
+        titles.into_iter().take(50).map(|title| {
+            if !enabled { return vec![]; }
+            voltgeist_protocol::gamedb::exact_artwork(&title).map(|v|v.wallpapers).unwrap_or_default()
+        }).collect()
+    }).await.map_err(|e|e.to_string())
+}
+
+#[tauri::command]
+async fn read_cached_artwork_image(url: String,cache_only:Option<bool>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || if cache_only==Some(true) {
+        voltgeist_protocol::artwork::read_picture(&url,true)
+    }else{cache_and_read_artwork_data_uri(&url)})
         .await
         .map_err(|e| format!("Artwork cache read failed: {e}"))?
 }
@@ -3375,6 +3951,36 @@ async fn get_overlay_live_snapshot(
     Ok(build_overlay_live_snapshot(&store.overlay, &store))
 }
 
+#[tauri::command]
+fn live_rgb_preview() -> Option<[u8; 4]> {
+    voltgeist_transport::rgb_effects::preview_frame()
+}
+
+#[tauri::command]
+fn live_pack(id: String) -> Result<tauri::ipc::Response, String> {
+    if id.len() > 32 || !id.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') {
+        return Err("Invalid model identifier".into());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = exe.with_file_name("ControllerPacks").join(format!("{id}.pack"));
+    let bytes = std::fs::read(path).map_err(|_| format!("Missing ControllerPacks/{id}.pack"))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+static ARRIVED: std::sync::Once = std::sync::Once::new();
+
+#[tauri::command]
+fn first_frame(window: tauri::WebviewWindow) {
+    if window.label() != "main" || std::env::args_os().any(|a| a == "--tray") { return; }
+    ARRIVED.call_once(|| {
+        #[cfg(target_os = "windows")]
+        ensure_windows_app_window(&window);
+        let _ = window.show();
+        #[cfg(target_os = "windows")]
+        force_window_foreground(&window);
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     voltgeist_community::migrate_legacy_data_once();
@@ -3404,27 +4010,34 @@ pub fn run() {
     let overlay_for_setup = Arc::clone(&overlay);
     let state_for_overlay = Arc::clone(&app_state);
 
-    tauri::Builder::default()
+    let builder=tauri::Builder::default()
+        .plugin(tauri_plugin_autostart::Builder::new().arg("--tray").build());
+    let builder=if desktop::shortcut_available(){
+        builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
+    }else{builder};
+    builder
+        .plugin(tauri_plugin_notification::init())
         .setup(move |app| {
-            #[cfg(target_os = "windows")]
-            if let Some(main_win) = app.get_webview_window("main") {
-                ensure_windows_app_window(&main_win);
-                force_window_foreground(&main_win);
-                // Reinforce foreground Z-order right after WebView2 finishes child HWND attach
-                let app_fg = app.handle().clone();
-                std::thread::spawn(move || {
-                    for delay_ms in [140u64, 360u64] {
-                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-                        let handle_inner = app_fg.clone();
-                        let _ = app_fg.run_on_main_thread(move || {
-                            if let Some(w) = handle_inner.get_webview_window("main") {
-                                if w.is_visible().unwrap_or(false) {
-                                    force_window_foreground(&w);
-                                }
-                            }
+            let hidden = std::env::args_os().any(|arg|arg=="--tray");
+            if !hidden {
+                if let Some(main)=app.get_webview_window("main"){
+                    #[cfg(target_os="linux")]
+                    if gamescope_session() {
+                        // The first Wayland configure can reapply the default maximized state.
+                        let _=main.unmaximize();
+                        let fullscreen=main.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(350));
+                            let _=fullscreen.unmaximize();
+                            let _=fullscreen.set_fullscreen(true);
                         });
                     }
-                });
+                    // Hidden webviews may throttle animation frames.
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(4));
+                        first_frame(main);
+                    });
+                }
             }
             // Boot-phase background game refresh runs quietly during the 4.3s wake intro so newly
             // installed or updated games are ready before the dashboard appears, and ONLY emits IPC
@@ -3471,6 +4084,8 @@ pub fn run() {
             let rpc_bat = Arc::clone(&rpc_for_hw_watch);
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(350));
+                let mut last_gamesir_hid_probe =
+                    std::time::Instant::now() - std::time::Duration::from_secs(600);
                 let mut last_easysmx_ble_probe =
                     std::time::Instant::now() - std::time::Duration::from_secs(60);
                 let mut last_x10_ble_probe =
@@ -3487,10 +4102,54 @@ pub fn run() {
                         })
                         .unwrap_or_default();
 
-                    let mut should_reconcile = !targets.is_empty();
-                    if targets.iter().any(|(_, is_gs, _)| *is_gs) {
-                        if poll_gamesir_telemetry_fast().is_some() {
-                            should_reconcile = true;
+                    let main_visible = app_bat
+                        .get_webview_window("main")
+                        .map(|w| {
+                            w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                        })
+                        .unwrap_or(false);
+                    let overlay_visible = app_bat
+                        .get_webview_window("overlay")
+                        .map(|w| w.is_visible().unwrap_or(false))
+                        .unwrap_or(false);
+
+                    let mut should_reconcile = !targets.is_empty() && (main_visible || overlay_visible);
+
+                    // Respect active gameplay and GameSir Nexus / Connect:
+                    // - Zero 0xFFF0 polling while an official GameSir app is open.
+                    // - Zero periodic 0xFFF0 polling while hidden in tray with overlay closed
+                    //   so 1000-8000 Hz gaming links never suffer USB config interrupts.
+                    // - Wired-only GameSir pads only read firmware once on connect.
+                    let gs_targets: Vec<(ControllerModelId, Option<u8>)> = targets
+                        .iter()
+                        .filter(|(_, is_gs, _)| *is_gs)
+                        .map(|(m, _, bat)| (*m, *bat))
+                        .collect();
+                    if !gs_targets.is_empty() && detect_official_gamesir_app().is_none() {
+                        let cached_fw = cached_gamesir_telemetry().and_then(|(_, _, fw)| fw);
+                        let has_battery_model = gs_targets
+                            .iter()
+                            .any(|(m, _)| gamesir_model_has_battery(*m));
+                        let needs_initial = gs_targets.iter().any(|(m, bat)| {
+                            (gamesir_model_has_battery(*m) && bat.is_none()) || cached_fw.is_none()
+                        });
+                        let elapsed = last_gamesir_hid_probe.elapsed();
+                        let should_poll_gs = if needs_initial {
+                            elapsed >= std::time::Duration::from_secs(20)
+                        } else if !has_battery_model {
+                            false
+                        } else if main_visible {
+                            elapsed >= std::time::Duration::from_secs(45)
+                        } else if overlay_visible {
+                            elapsed >= std::time::Duration::from_secs(90)
+                        } else {
+                            false
+                        };
+                        if should_poll_gs {
+                            last_gamesir_hid_probe = std::time::Instant::now();
+                            if poll_gamesir_telemetry_fast().is_some() {
+                                should_reconcile = true;
+                            }
                         }
                     }
 
@@ -3521,7 +4180,6 @@ pub fn run() {
                                     | ControllerModelId::D10
                                     | ControllerModelId::Dune
                                     | ControllerModelId::GenericKeylinker
-                                    | ControllerModelId::GenericXinput
                             )
                             && (bat.is_none()
                                 || last_easysmx_ble_probe.elapsed()
@@ -3624,6 +4282,12 @@ pub fn run() {
             });
             if let Err(err) = init_system_tray(app, Arc::clone(&tray_for_setup)) {
                 eprintln!("System tray init warning: {err}");
+                if let Some(main)=app.get_webview_window("main"){
+                    let _=main.show();
+                }
+            }
+            if !voltgeist_community::community_data_dir().join("hud-shortcut-off").exists() {
+                if let Err(err)=desktop::register_hud(app.handle()){eprintln!("HUD shortcut unavailable: {err}");}
             }
             guide_for_setup.start_background_loop(app.handle().clone(), Arc::clone(&tray_for_setup));
             overlay_for_setup.start_game_position_watcher(app.handle().clone(), state_for_overlay);
@@ -3639,7 +4303,7 @@ pub fn run() {
             pc_mode_engine: Arc::new(Mutex::new(PcModeEngine::new())),
             pc_mode_runtime: Arc::new(Mutex::new(PcModeRuntime::new())),
             wasapi_runtime,
-            diagnostics: Arc::new(Mutex::new(TesterDiagnosticsEngine::new())),
+            diagnostics: Arc::new(Mutex::new(std::array::from_fn(|_| TesterDiagnosticsEngine::new()))),
             community: Arc::new(Mutex::new(CommunityStore::load_or_init())),
             discord_rpc,
             tray_controller,
@@ -3648,6 +4312,14 @@ pub fn run() {
             overlay,
         })
         .invoke_handler(tauri::generate_handler![
+            live_pack,
+            live_rgb_preview,
+            eightbitdo_probe,
+            eightbitdo_candidate,
+            linux_input_status,
+            x01_devices,
+            x01_bind,
+            x01_input,
             get_app_state,
             get_controller_catalog,
             get_discovery_presets,
@@ -3666,6 +4338,8 @@ pub fn run() {
             probe_keylinker_descriptor,
             run_protocol_self_test,
             scan_live_hardware,
+            windows_sources,
+            windows_bind,
             poll_xinput_state,
             send_rumble_pulse,
             create_settings_backup,
@@ -3707,6 +4381,7 @@ pub fn run() {
             add_custom_game,
             add_custom_folder,
             launch_game,
+            first_frame,
             refresh_live_hardware_slots,
             check_for_github_updates,
             install_github_update,
@@ -3722,6 +4397,7 @@ pub fn run() {
             probe_screen_flash_ports,
             upload_screen_rgba,
             upload_screen_animation,
+            upload_screen_animation_b64,
             fetch_screen_asset_data_uri,
             ble_read_controller_lighting,
             read_controller_macros,
@@ -3734,12 +4410,21 @@ pub fn run() {
             gamesir_write_bank,
             gamesir_read_lighting,
             gamesir_write_lighting,
+            nova_vibration,
+            gamesir_preview_profile,
             gamesir_apply_full_config,
             gamesir_read_home_ring,
             gamesir_write_home_ring,
             gamesir_switch_profile,
             gamesir_rumble_test,
             gamesir_calibration_cmd,
+            eightbitdo_hid_probe,
+            eightbitdo_read_profile,
+            eightbitdo_ble_profile,
+            eightbitdo_control,
+            eightbitdo_preview_profile,
+            eightbitdo_write_profile,
+            eightbitdo_set_led_theme,
             x10_read_krly_snapshot,
             x10_motor_test,
             x10_factory_reset,
@@ -3748,9 +4433,16 @@ pub fn run() {
             quit_app,
             community_list_channel_chat,
             community_send_channel_chat,
+            community_admin_visible,
+            community_delete_chat,
+            community_list_comments,
+            community_add_comment,
+            community_delete_comment,
             community_react_chat,
             community_claim_handle,
             community_equip_badge,
+            submit_wallpaper,
+            community_update_picture,
             get_local_community_identity,
             ble_read_keylinker_probe,
             restart_app,
@@ -3774,6 +4466,9 @@ pub fn run() {
             sleep_active_controller,
             resolve_game_art,
             resolve_game_art_pool,
+            official_video_details,
+            controller_feed,
+            dashboard_backgrounds,
             read_cached_artwork_image,
             prefetch_game_wallpapers,
             get_artwork_cache_stats,
@@ -3791,6 +4486,12 @@ pub fn run() {
             run_disconnect_power_audit,
             clear_disconnect_watchdog_events,
             export_disconnect_report,
+            desktop::first_local_use,
+            desktop::welcome_seen,
+            desktop::complete_welcome,
+            desktop::desktop_preferences,
+            desktop::battery_alert,
+            desktop::sample_input,
             get_overlay_config,
             set_overlay_config,
             toggle_overlay_window,
@@ -3817,7 +4518,7 @@ mod slot_sync_tests {
             catalog_game_count: 800,
             demo_scenario: "LIVE INPUT".into(),
             protocol_verified: true,
-            milestone: "V0.028".into(),
+            milestone: "V0.029".into(),
         }
     }
 
@@ -3838,6 +4539,48 @@ mod slot_sync_tests {
             ble_devices: Vec::new(),
             active_transport_summary: String::new(),
             ota_service_blocked: true,
+        }
+    }
+
+    #[test]
+    fn multi_pad_scan_never_clones_the_first_model_onto_other_players() {
+        let mut hw = report_with_gamesir_g7_pro_8k();
+        hw.xinput_slots.push(XInputSnapshot {connected:true,..XInputSnapshot::disconnected(2)});
+        let slots = build_slots_from_report(&hw);
+        assert_eq!(slots.len(), 2);
+        assert!(slots.iter().all(|s| s.model_id == ControllerModelId::GenericXinput));
+    }
+
+    #[test]
+    fn eightbitdo_assignment_survives_generic_reconnection() {
+        let mut hw = report_with_gamesir_g7_pro_8k();
+        hw.usb_links.clear();
+        for entry in voltgeist_protocol::controller_catalog().into_iter().filter(|e|e.id.is_eightbitdo()) {
+            let slot = make_slot(1,entry.id,None,ConnectionMode::VirtualBridge);
+            let mut state = empty_state_with_slots(vec![slot],1);
+            reconcile_live_hardware_slots(&mut state,&hw,true);
+            assert_eq!(state.slots[0].model_id, entry.id);
+            assert!(state.slots[0].connected);
+            assert_eq!(
+                state.slots[0].native_supported,
+                voltgeist_protocol::eightbitdo_native_format_for_model(entry.id).is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn pc_input_extensions_are_model_scoped() {
+        let s=empty_state_with_slots(vec![
+            make_slot(1, ControllerModelId::X01, None, ConnectionMode::UsbWired),
+            make_slot(2, ControllerModelId::GamesirG7Pro8k, None, ConnectionMode::UsbWired),
+            make_slot(3, ControllerModelId::X20Pro, None, ConnectionMode::UsbWired),
+        ],1);
+        let mut cfg=PcModeConfig::default();
+        for slot in 1..=4 {
+            cfg.g7_output_bits=Some(12);
+            scope_pc_input(&s,slot,&mut cfg);
+            assert_eq!(cfg.g7_output_bits,(slot==2).then_some(12));
+            assert_eq!(cfg.x01_slot,(slot==1).then_some(1));
         }
     }
 
@@ -3914,5 +4657,49 @@ mod slot_sync_tests {
         assert_eq!(detected.len(), 1);
         assert_eq!(detected[0].model_id, ControllerModelId::GenericXinput);
         assert_ne!(detected[0].model_id, ControllerModelId::X20);
+    }
+
+    #[test]
+    fn pro_reconnect_after_empty_scan() {
+        assert!(pro_ble_name("EasySMX X20PRO"));
+        assert!(pro_ble_name("X20-Pro"));
+        assert!(!pro_ble_name("EasySMX X20"));
+        let mut state = empty_state_with_slots(vec![], 1);
+        let report = LiveHardwareReport {
+            xinput_slots: vec![XInputSnapshot { connected: true,
+                battery_kind: "Wired/Receiver".into(), ..XInputSnapshot::disconnected(1) }],
+            usb_links: vec![DetectedUsbLink {
+                kind: UsbLinkKind::UsbOrDongle24G, label: "Receiver".into(),
+                detail: "2.4 GHz Receiver".into(),
+                instance_id: r"USB\VID_413D&PID_2131\0001".into(),
+            }],
+            ble_devices: vec![], active_transport_summary: String::new(), ota_service_blocked: true,
+        };
+        reconcile_live_hardware_slots(&mut state, &report, true);
+        assert_eq!(state.slots.len(), 1);
+        let slot = &state.slots[0];
+        assert_eq!(slot.model_id, ControllerModelId::X20Pro);
+        assert!(slot.connected && slot.has_screen && slot.has_rgb);
+    }
+
+    #[test]
+    fn white_flash_mode_boot_exposes_x20_pro_screen_slot() {
+        let flash_hw = LiveHardwareReport {
+            xinput_slots: Vec::new(),
+            usb_links: vec![DetectedUsbLink {
+                kind: UsbLinkKind::UsbOrDongle24G,
+                label: "EasySMX X20 Pro (White Flash Mode)".into(),
+                detail: "160x80 LCD Flash Mode USB Serial (VID EEEF PID 268A)".into(),
+                instance_id: r"USB\VID_EEEF&PID_268A\0001".into(),
+            }],
+            ble_devices: Vec::new(),
+            active_transport_summary: String::new(),
+            ota_service_blocked: true,
+        };
+        let detected = build_slots_from_report(&flash_hw);
+        assert_eq!(detected.len(), 1);
+        assert_eq!(detected[0].model_id, ControllerModelId::X20Pro);
+        assert!(detected[0].has_screen);
+        assert!(detected[0].connected);
     }
 }

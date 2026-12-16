@@ -7,24 +7,56 @@ import {
   type ResolvedGameArt,
 } from "../bridge";
 
+import starterArt from "./artSelections.json";
+type ArtCatalog=Record<string,{url:string;label:string;width:number;height:number}[]>;
+let artCatalog:ArtCatalog=starterArt;
+function safeCatalog(value:unknown):value is ArtCatalog{
+  return !!value&&typeof value==="object"&&Object.values(value).every(list=>Array.isArray(list)&&list.length<=64&&list.every(w=>
+    w&&typeof w.label==="string"&&w.width>=1200&&w.height>=580&&/^https:\/\/(?:images\.launchbox-app\.com|images\.unsplash\.com|clan\.fastly\.steamstatic\.com|cmsassets\.rgpub\.io)\//.test(w.url)&&isBackdrop(w.url)));
+}
+const artSnapshot="voltgeist.art.snapshot.v2";
+let checkedCatalog=false;
+try{
+  const data=JSON.parse(localStorage.getItem(artSnapshot)??"null");
+  if(safeCatalog(data))artCatalog={...starterArt,...data};
+}catch{/* shipped list */}
+async function updateArtCatalog(){
+  if(checkedCatalog||offlineGallery())return;
+  checkedCatalog=true;
+  try{
+    const response=await fetch("https://catalog.voltgeist.app/art.json",{credentials:"omit",referrerPolicy:"no-referrer",signal:AbortSignal.timeout(6000)});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(safeCatalog(data)){
+      artCatalog={...starterArt,...data};
+      localStorage.setItem(artSnapshot,JSON.stringify(data));
+      emitArtUpdate();
+    }
+  }catch{/* keep last verified catalog */}
+}
+import gallerySizes from "./gallerySizes.json";
 const CUSTOM_WALLPAPER_STORAGE_KEY = "voltgeist_custom_wallpapers_v1";
 const CUSTOM_WALLPAPER_EVENT = "voltgeist-custom-wallpapers-changed";
-const LIVE_ART_STORAGE_KEY = "voltgeist_live_game_art_v2";
+const LIVE_ART_STORAGE_KEY = "voltgeist_live_game_art_v3";
 const LIVE_ART_EVENT = "voltgeist-live-game-art-updated";
-const RESOLVED_ART_STORAGE_KEY = "voltgeist_resolved_store_art_v2";
-const ART_POOL_STORAGE_KEY = "voltgeist_art_pools_official_v6";
+const RESOLVED_ART_STORAGE_KEY = "voltgeist_resolved_store_art_v3";
+const ART_POOL_STORAGE_KEY = "voltgeist_art_pools_official_v8";
 const WALLPAPER_ROTATION_STORAGE_KEY = "voltgeist_wallpaper_rotation_v3";
-const MAX_POOL_WALLPAPERS = 24;
+const MAX_POOL_WALLPAPERS = 64;
 
-// Purge legacy v1/v3/v4/v5 caches so pools refresh with multi-database artwork providers
+// Purge legacy caches so stale gacha/promo/skin banners are never restored
 if (typeof window !== "undefined") {
   try {
     window.localStorage.removeItem("voltgeist_art_pools_v3");
     window.localStorage.removeItem("voltgeist_art_pools_official_v4");
     window.localStorage.removeItem("voltgeist_art_pools_official_v5");
+    window.localStorage.removeItem("voltgeist_art_pools_official_v7");
     window.localStorage.removeItem("voltgeist_live_game_art_v1");
+    window.localStorage.removeItem("voltgeist_live_game_art_v2");
     window.localStorage.removeItem("voltgeist_resolved_store_art_v1");
+    window.localStorage.removeItem("voltgeist_resolved_store_art_v2");
     window.localStorage.removeItem("voltgeist_wallpaper_rotation_v2");
+    window.localStorage.removeItem("voltgeist.art.snapshot");
   } catch {
     // ignore
   }
@@ -35,6 +67,10 @@ const SESSION_LAUNCH_ID = `launch-${Date.now()}-${Math.floor(Math.random() * 1e6
 
 export interface WallpaperRotationState {
   lastIndex: number;
+  chosen?:string;
+  previous?:string;
+  explicitRotation?:boolean;
+  manual?:boolean;
   lastSessionId: string;
   pinnedUrl: string | null;
   autoRotate: boolean;
@@ -68,10 +104,10 @@ const prefetchedUrls = new Set<string>();
 // Persistent in-memory decoded image cache populated during the Console Wake Intro.
 // Keeping HTMLImageElement references alive prevents WebView2 from evicting decoded 4K bitmaps,
 // making every game switch on the dashboard instant (0ms decode freeze).
-const PRELOAD_CACHE_MAX = 32;
+const PRELOAD_CACHE_MAX = 6;
 const preloadedImageRefs = new Map<string, HTMLImageElement>();
 const decodedImageUrls = new Set<string>();
-const preloadingImageInFlight = new Set<string>();
+const preloadingImageInFlight = new Map<string,Promise<boolean>>();
 
 export function isImagePredecoded(url: string | null | undefined): boolean {
   return Boolean(url && decodedImageUrls.has(url));
@@ -82,10 +118,9 @@ export function preloadAndDecodeImage(url: string | null | undefined): Promise<b
     return Promise.resolve(false);
   }
   if (decodedImageUrls.has(url)) return Promise.resolve(true);
-  if (preloadingImageInFlight.has(url)) return Promise.resolve(false);
-  preloadingImageInFlight.add(url);
-
-  return new Promise<boolean>((resolve) => {
+  const pending=preloadingImageInFlight.get(url);
+  if(pending)return pending;
+  const request=new Promise<boolean>((resolve) => {
     const img = new Image();
     img.decoding = "async";
     img.referrerPolicy = "no-referrer";
@@ -116,60 +151,65 @@ export function preloadAndDecodeImage(url: string | null | undefined): Promise<b
     img.onerror = () => finish(false);
     img.src = url;
   });
+  preloadingImageInFlight.set(url,request);
+  return request;
 }
 
-/**
- * Console Boot Preloader (runs in parallel during the 4.3s Wake Intro):
- * 1. Resolves official update-aware artwork pools for all visible dashboard games immediately so
- *    wallpapers are finalized BEFORE the dashboard appears (never changing unexpectedly later).
- * 2. Pre-fetches and decodes every visible game's hero wallpaper and wordmark logo into RAM so
- *    clicking between games crossfades instantaneously with zero lag or freeze.
- */
-export async function bootPreloadDashboardMedia(
-  games: GameEntry[],
-  maxGames = 12
-): Promise<void> {
-  if (typeof window === "undefined" || games.length === 0) return;
-  const targets = games.slice(0, maxGames);
-
-  // Immediately pre-decode local/bundled hero + logo candidates so frame 0 and first clicks are warm.
-  const quickUrls: string[] = [];
-  for (const g of targets) {
-    const hero = getOrderedHeroCandidates(g)[0];
-    if (hero) quickUrls.push(hero);
-    const u = getGameCoverUrls(g);
-    const logo = u.logo2xUrl || u.localLogoUrl || u.logoUrl;
-    if (logo) quickUrls.push(logo);
+// One choice per title for this launch. A background sync can add choices
+// to the gallery, but only a user action or the minute timer advances the hero.
+const launchArt=new Map<string,string>();
+let planning=false;
+const localGalleries=new Map<string,GameWallpaperItem[]>();
+const loadingGallery=new Set<string>();
+if(typeof window!=="undefined")window.addEventListener("voltgeist-gallery-refresh",()=>{
+  const titles=Array.from(localGalleries.keys());
+  localGalleries.clear();
+  void loadGalleries(titles.map(title=>({title} as GameEntry)));
+});
+export async function loadGalleries(games:GameEntry[]){
+  const missing=games.filter(g=>!localGalleries.has(g.title)&&!loadingGallery.has(g.title));
+  for(let i=0;i<missing.length;i+=50){
+    const titles=missing.slice(i,i+50).map(g=>g.title);
+    titles.forEach(t=>loadingGallery.add(t));
+    try{
+      const results=await backend.dashboardBackgrounds(titles);
+      titles.forEach((title,j)=>localGalleries.set(title,results[j]??[]));
+      emitArtUpdate();
+    }catch{/* Keep bundled and previously resolved sources available. */}
+    finally{titles.forEach(t=>loadingGallery.delete(t));}
   }
-  void Promise.allSettled(quickUrls.slice(0, 8).map((u) => preloadAndDecodeImage(u)));
-
-  // Sync live publisher backgrounds (HoYoPlay/Valorant) right away during boot
+}
+export function offlineGallery(){
+  return liveArtOffline||navigator.onLine===false;
+}
+export async function bootPreloadDashboardMedia(games: GameEntry[],maxGames=12){
+  if(!games.length)return;
+  void updateArtCatalog();
+  const targets=games.slice(0,maxGames);
+  planning=true;
+  try{
+    for(const game of games){
+      if(launchArt.has(game.id))continue;
+      const first=getGameWallpaperStatus(game).activeUrl;
+      if(first)launchArt.set(game.id,first);
+    }
+  }finally{planning=false}
+  try{localStorage.setItem(WALLPAPER_ROTATION_STORAGE_KEY,JSON.stringify(readRotationMap()))}catch{}
+  for(let i=0;i<targets.length;i+=4){
+    scheduleBackgroundPrefetch(targets.slice(i,i+4).map(g=>launchArt.get(g.id)||""));
+  }
+  void loadGalleries(games);
+  for(const g of targets.slice(0,3)){
+    const urls=getGameCoverUrls(g);
+    const planned=launchArt.get(g.id);
+    if(planned?.startsWith("/"))void preloadAndDecodeImage(planned);
+    void preloadAndDecodeImage(urls.localLogoUrl);
+  }
+  if(offlineGallery())return;
   ensureLivePublisherArtSynced();
-
-  if (liveArtOffline || (typeof navigator !== "undefined" && navigator.onLine === false)) {
-    void Promise.allSettled(quickUrls.slice(8).map((u) => preloadAndDecodeImage(u)));
-    return;
-  }
-
-  // Resolve official update pools in parallel batches of 4 during the 4.3s wake intro so every
-  // game's final official wallpaper is locked in and pre-decoded BEFORE the user clicks it.
-  const BATCH_SIZE = 4;
-  for (let i = 0; i < targets.length; i += BATCH_SIZE) {
-    const batch = targets.slice(i, i + BATCH_SIZE);
-    await Promise.allSettled(
-      batch.map(async (g) => {
-        await requestGameArtPool(g, false);
-        const finalHero = getOrderedHeroCandidates(g)[0];
-        if (finalHero) {
-          await preloadAndDecodeImage(finalHero);
-        }
-        const u = getGameCoverUrls(g);
-        const finalLogo = u.logo2xUrl || u.localLogoUrl || u.logoUrl;
-        if (finalLogo) {
-          void preloadAndDecodeImage(finalLogo);
-        }
-      })
-    );
+  // Fetch metadata only. Full-size images are fetched on selection.
+  for(let i=0;i<targets.length&&!offlineGallery();i+=3){
+    await Promise.allSettled(targets.slice(i,i+3).map(g=>requestGameArtPool(g)));
   }
 }
 
@@ -268,7 +308,8 @@ function writeRotationState(gameKey: string, next: WallpaperRotationState, notif
   const map = readRotationMap();
   map[gameKey] = next;
   rotationMemory = map;
-  if (typeof window !== "undefined") {
+  if(notify)launchArt.delete(gameKey);
+  if (!planning && typeof window !== "undefined") {
     try {
       window.localStorage.setItem(WALLPAPER_ROTATION_STORAGE_KEY, JSON.stringify(map));
     } catch {
@@ -325,6 +366,7 @@ export function warmCachedArtworkImage(url: string | null | undefined): void {
     .readCachedArtworkImage(url)
     .then((uri) => {
       if (uri && uri.startsWith("data:image/")) {
+        while(cachedDataUriMemory.size>=5)cachedDataUriMemory.delete(cachedDataUriMemory.keys().next().value!);
         cachedDataUriMemory.set(url, uri);
         emitArtUpdate();
       }
@@ -367,6 +409,32 @@ export function requestStoreArtResolution(appId: string | null, title: string): 
  * Resolves the full up-to-10-wallpaper pool (Official priority -> 4K Fanmade second) and
  * update-aware official icon for any game (Steam, Epic, Riot, HoYoPlay, Xbox, standalone/cracked).
  */
+const workshopGallery=new Map<string,{time:number;items:GameWallpaperItem[]}>();
+export async function refreshWorkshopArt(title:string,force=false){
+ const key=title.trim().toLowerCase();
+ if(!key||offlineGallery())return;
+ const old=workshopGallery.get(key);
+ if(!force&&old&&Date.now()-old.time<300000)return;
+ const entry={time:Date.now(),items:old?.items??[]};
+ workshopGallery.set(key,entry);
+ const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),8000);
+ try{
+ const base="https://api.voltgeist.app/api/community/";
+ const res=await fetch(base+"catalog?category=wallpaper&gameTag="+encodeURIComponent(title.trim()),{signal:abort.signal,credentials:"omit"});
+ if(!res.ok)return;
+ const {items}=await res.json();
+ if(!Array.isArray(items)||workshopGallery.get(key)!==entry)return;
+ const gallery:GameWallpaperItem[]=[];
+ for(const item of items){
+ if(!/^[A-Za-z0-9_-]{1,90}$/.test(item.id)||item.gameTags?.[0]?.toLowerCase()!==key)continue;
+ const url=base+"asset/"+item.id;
+ gallery.push({url,thumb_url:url,label:"Workshop · @"+item.author,width:item.width,height:item.height,source_kind:"workshop",added_epoch:0});
+ }
+ entry.items=gallery;
+ if(gallery.length||old?.items.length)emitArtUpdate();
+ }catch{/* Local art remains usable offline. */}finally{clearTimeout(timer)}
+}
+
 export async function requestGameArtPool(
   game: GameEntry,
   forceRefresh = false
@@ -374,6 +442,7 @@ export async function requestGameArtPool(
   if (liveArtOffline || typeof window === "undefined") return getGameArtPool(game);
   if (typeof navigator !== "undefined" && navigator.onLine === false) return getGameArtPool(game);
 
+  void refreshWorkshopArt(game.title,forceRefresh);
   const key = getPoolKeyForGame(game);
   const existing = getGameArtPool(game);
   const nowSec = Math.floor(Date.now() / 1000);
@@ -417,25 +486,6 @@ export async function requestGameArtPool(
           has_fresh_update: pool.has_fresh_update,
         });
 
-        // If a fresh official game update arrived and user did not pin/upload custom art,
-        // automatically spotlight slot #0 (newest official update art) right away!
-        const rot = readRotationMap()[game.id];
-        const hasCustom = Boolean(getCustomWallpaper(game.id));
-        if (
-          pool.has_fresh_update &&
-          pool.update_fingerprint &&
-          (!rot || rot.lastUpdateFingerprint !== pool.update_fingerprint) &&
-          !hasCustom &&
-          !rot?.pinnedUrl
-        ) {
-          writeRotationState(game.id, {
-            lastIndex: 0,
-            lastSessionId: SESSION_LAUNCH_ID,
-            pinnedUrl: null,
-            autoRotate: false,
-            lastUpdateFingerprint: pool.update_fingerprint,
-          });
-        }
       }
       return pool;
     })
@@ -498,92 +548,26 @@ function saveLivePublisherArtMap(
   emitArtUpdate();
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T | null> {
-  if (typeof fetch === "undefined") return null;
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 /**
- * Quietly refreshes seasonal/update icons and wallpapers for non-Steam live-service titles
- * (Genshin Impact via official HoYoPlay API, Fortnite via Epic live CDN feed, Valorant via Valorant API)
- * once per day in the background so BOTH tile icons and wallpapers update automatically on new patches.
+ * Cleans stale publisher caches (HoYoPlay gacha banners & overhead maps) so only curated key art renders.
  */
 export function ensureLivePublisherArtSynced(): void {
   if (typeof window === "undefined" || liveArtSyncStarted || liveArtOffline) return;
-  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  // In the Tauri desktop app, Rust artwork.rs fetches HoYoPlay/Fortnite/Valorant/LoL natively via curl
-  // with zero browser CORS restrictions; avoid noisy cross-origin browser fetch errors on localhost previews.
-  if (!("__TAURI_INTERNALS__" in window)) {
-    liveArtSyncStarted = true;
-    return;
-  }
-  const today = getDailyCacheBuster();
-  try {
-    const raw = window.localStorage.getItem(LIVE_ART_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LivePublisherArtCache;
-      if (parsed.entries?.["valorant"]?.heroUrl?.includes("valorant-api.com/maps")) {
-        delete parsed.entries["valorant"];
-        saveLivePublisherArtMap(parsed.dayKey || today, parsed.entries);
-      }
-      if (parsed.dayKey === today && parsed.entries && Object.keys(parsed.entries).length >= 1) {
-        liveArtMemory = parsed.entries;
-        liveArtSyncStarted = true;
-        return;
-      }
-    }
-  } catch {
-    // proceed to refresh
-  }
   liveArtSyncStarted = true;
-
-  void (async () => {
-    const next: Record<string, LivePublisherArtEntry> = { ...readLivePublisherArtMap() };
-    let changed = false;
-
-    const [hoyo] = await Promise.all([
-      fetchJsonWithTimeout<{
-        data?: {
-          game_info_list?: Array<{
-            game?: { biz?: string };
-            backgrounds?: Array<{ background?: { url?: string } }>;
-          }>;
-        };
-      }>(
-        "https://sg-hyp-api.hoyoverse.com/hyp/hyp-connect/api/getAllGameBasicInfo?launcher_id=VYTpXlbWo8"
-      ),
-    ]);
-
-    const genshin = hoyo?.data?.game_info_list?.find((g) => g.game?.biz === "hk4e_global");
-    const giBg = genshin?.backgrounds?.[0]?.background?.url;
-    if (giBg) {
-      // Keep clean bundled vertical portrait icon; ONLY update full-bleed version background!
-      next["genshin-impact"] = {
-        heroUrl: giBg,
-      };
-      changed = true;
-    }
-
-    // Purge any stale Valorant overhead map URL so Valorant always uses crisp Agent key art
-    if (next["valorant"]?.heroUrl?.includes("valorant-api.com/maps")) {
-      delete next["valorant"];
-      changed = true;
-    }
-
-    if (changed) {
-      saveLivePublisherArtMap(today, next);
-    }
-  })();
+  const today = getDailyCacheBuster();
+  const next: Record<string, LivePublisherArtEntry> = { ...readLivePublisherArtMap() };
+  let changed = false;
+  if (next["genshin-impact"]) {
+    delete next["genshin-impact"];
+    changed = true;
+  }
+  if (next["valorant"]?.heroUrl?.includes("valorant-api.com/maps")) {
+    delete next["valorant"];
+    changed = true;
+  }
+  if (changed) {
+    saveLivePublisherArtMap(today, next);
+  }
 }
 
 let customWallpaperMemory: Record<string, string> | null = null;
@@ -613,6 +597,7 @@ export function getCustomWallpaper(gameId: string | undefined | null): string | 
 }
 
 export function setCustomWallpaper(gameId: string, urlOrDataUri: string): void {
+  launchArt.delete(gameId);
   if (typeof window === "undefined") return;
   const map = { ...loadCustomWallpaperMap(), [gameId]: urlOrDataUri };
   customWallpaperMemory = map;
@@ -625,6 +610,7 @@ export function setCustomWallpaper(gameId: string, urlOrDataUri: string): void {
 }
 
 export function clearCustomWallpaper(gameId: string): void {
+  launchArt.delete(gameId);
   if (typeof window === "undefined") return;
   const map = { ...loadCustomWallpaperMap() };
   delete map[gameId];
@@ -828,7 +814,7 @@ export function resolveCustomSlug(game: GameEntry): string | null {
     if (CUSTOM_SLUG_ALIASES[slugNorm]) return CUSTOM_SLUG_ALIASES[slugNorm];
   }
   for (const [key, slug] of Object.entries(CUSTOM_SLUG_ALIASES)) {
-    if (key.length >= 5 && (norm.includes(key) || key.includes(norm))) {
+    if (key.length >= 5 && norm === key) {
       return slug;
     }
   }
@@ -848,7 +834,7 @@ export function resolveSteamAppId(game: GameEntry): string | null {
   }
 
   for (const [key, appId] of Object.entries(STEAM_APP_IDS)) {
-    if (key.length >= 4 && (norm.includes(key) || key.includes(norm))) {
+    if (key.length >= 4 && norm === key) {
       return appId;
     }
   }
@@ -905,55 +891,94 @@ export function getGameWallpaperPool(game: GameEntry): GameWallpaperItem[] {
   const seen = new Set<string>();
   const pushUnique = (item: GameWallpaperItem) => {
     if (items.length >= MAX_POOL_WALLPAPERS) return;
-    const canon = item.url.split("?")[0].toLowerCase();
+    const canon = item.url.split("?")[0].toLowerCase().replace(/library_hero_2x/, "library_hero");
     if (!canon || seen.has(canon)) return;
     seen.add(canon);
     items.push(item);
   };
 
-  const remoteWallpapers = pool?.wallpapers ?? [];
-  const hasFreshUpdate = Boolean(pool?.has_fresh_update);
-
-  // If a fresh official update arrived, put official_update items at slot #0 before bundled 4K!
-  if (hasFreshUpdate) {
-    for (const w of remoteWallpapers) {
-      if (w.source_kind === "official_update" || w.source_kind === "official_live") {
-        pushUnique(w);
-      }
+  const key=effectiveAppId==="431960"?"wallpaper engine":effectiveAppId==="730"?"counter strike 2":
+    effectiveAppId==="252950"?"rocket league":customSlug==="genshin-impact"?"genshin impact":customSlug==="valorant"?"valorant":normTitle(game.title).replace(/^the /,"");
+  if(!offlineGallery())for(const item of workshopGallery.get(game.title.trim().toLowerCase())?.items??[])pushUnique(item);
+  const selections=artCatalog[key]??[];
+  for(const w of selections)pushUnique({...w,thumb_url:w.url,source_kind:w.url.includes("launchbox-app.com")?"launch_box":"official_store",added_epoch:0});
+  const remote=[...(pool?.wallpapers??[]),...(localGalleries.get(game.title)??[])].filter(i=>
+    i.source_kind==="official_update"&&/riotgames|rgpub|epicgames/i.test(new URL(i.url,"https://localhost").hostname)||
+    (!selections.length&&/\/library_hero(?:_2x)?\./.test(i.url)));
+  if(customSlug==="valorant"){
+    for(const file of ["arrival","cypher"]){
+      const url="/game-icons/valorant-"+file+".jpg";
+      remote.unshift({url,thumb_url:url,label:"Riot Games · Episode 8",source_kind:"official_store",width:5000,height:2813,added_epoch:0});
     }
   }
-
-  // Always preserve bundled 4K WebP inside the pool (slot #0 on default first launch for 0 ms load!)
-  if (bundledHeroUrl) {
-    pushUnique({
-      url: bundledHeroUrl,
-      thumb_url: bundledHeroUrl,
-      source_kind: "bundled4k",
-      width: 3840,
-      height: 2160,
-      label: "Bundled 4K Signature Art",
-      added_epoch: 0,
-    });
+  for(const item of remote){
+    if(!isBackdrop(item.url)||isCommercialPromo(item.url+" "+item.label)||/banner|screenshot|box art|gameplay/i.test(item.label))continue;
+    const size=knownSize(item.url);
+    pushUnique(size?{...item,width:size[0],height:size[1]}:item);
   }
-
-  for (const w of remoteWallpapers) {
-    pushUnique(w);
+  const hasLocalSelection = items.some((w) => w.url.startsWith("/") || w.url.startsWith("data:"));
+  if (bundledHeroUrl && (!selections.length || (offlineGallery() && !hasLocalSelection))) {
+    const uhd=effectiveAppId==="1551360";
+    pushUnique({url:bundledHeroUrl,thumb_url:bundledHeroUrl,source_kind:"bundled4k",
+      width:uhd?3840:1280,height:uhd?2160:720,label:"Included artwork",added_epoch:0});
   }
-
-  // Include local Steam librarycache hero if we still have room
-  if (game.hero_data_uri) {
-    pushUnique({
-      url: game.hero_data_uri,
-      thumb_url: game.hero_data_uri,
-      source_kind: "official_store",
-      width: 1920,
-      height: 620,
-      label: "Local Steam Hero",
-      added_epoch: 0,
-    });
+  if (!selections.length&&!bundledHeroUrl&&game.hero_data_uri) {
+    pushUnique({url:game.hero_data_uri,thumb_url:game.hero_data_uri,source_kind:"official_store",width:1920,height:620,label:"Steam Library",added_epoch:0});
   }
+  if(selections.length)return items;
 
-  return items;
+  const rank=(item:GameWallpaperItem)=>{
+    const known=knownSize(item.url);
+    const [w,h]=known??(item.url.startsWith("/")?[item.width,item.height]:[0,0]);
+    if(w>=3840&&h>=2160)return 0;
+    if(item.source_kind==="official_update"||item.source_kind==="official_live")return 1;
+    if(w>0&&h<1000)return 5;
+    return item.source_kind==="official_store"?2:3;
+  };
+  return items.sort((a,b)=>rank(a)-rank(b));
+}
+const measured=new Map<string,[number,number]>();
+// Rank using a stable snapshot for this launch so loading gallery thumbnails
+// cannot change the picture currently being displayed.
+const dimensionsKey="voltgeist.gallery.sizes";
+const savedSizes=new Map<string,[number,number]>();
+try{
+  const values:unknown=JSON.parse(localStorage.getItem(dimensionsKey)??"[]");
+  if(Array.isArray(values))for(const [key,dims] of values.slice(-400)){
+    if(typeof key==="string"&&Array.isArray(dims)&&dims.length===2&&dims.every(Number.isFinite)){
+      savedSizes.set(key,[dims[0],dims[1]]);
+      measured.set(key,[dims[0],dims[1]]);
+    }
+  }
+}catch{/* Storage disabled. */}
+let saveDimensions=0;
+function knownSize(url:string):number[]|undefined{
+  return savedSizes.get(url)??(gallerySizes as Record<string,number[]>)[url.split("/").pop()??""];
+}
+export const measuredSize=(url:string)=>measured.get(url);
+export function noteDimensions(url:string,img:HTMLImageElement){
+  if(url.startsWith("data:")||url.length>1024)return;
+  measured.set(url,[img.naturalWidth,img.naturalHeight]);
+  clearTimeout(saveDimensions);
+  saveDimensions=window.setTimeout(()=>{
+    try{localStorage.setItem(dimensionsKey,JSON.stringify([...measured].filter(([u])=>!u.includes("?")).slice(-400)));}catch{/* Optional cache. */}
+  },350);
+}
+function isCommercialPromo(text:string){
+  return /hoyoverse|mihoyo|gebet|gacha|wish\s+banner|bundle|armory|dead\s*hand|weapon\s*skin|gun\s*skin|skin\s*collection|sticker\s*capsule|battle\s*pass|battlepass|item\s*shop|in-game\s*rewards|in-game\s*items|drop\s*rush|goalentines|rave\s*roller|wheels|store\s*sale|dlc\s*pack|limited-time|lootbox|cosmetic/i.test(text);
+}
+function isBackdrop(url:string){
+  return !/storepagebackground|screenshot|\/ss_|\/capsule_|library_600x900|\/header\.|\/logo[_.]|-portrait\.|gameplay/i.test(url)&&!isCommercialPromo(url);
+}
+function identity(url:string){
+  return url.startsWith("data:")?"local:"+url.length+url.slice(-32):url.split("?")[0];
+}
+export function markWallpaperShown(id:string,url:string){
+  launchArt.set(id,url);
+  if(!url)return;
+  const prev=readRotationMap()[id];
+  if(!prev||prev.pinnedUrl||!prev.autoRotate||prev.chosen===identity(url))return;
+  writeRotationState(id,{...prev,chosen:identity(url),explicitRotation:true,manual:true},false);
 }
 
 /**
@@ -980,9 +1005,15 @@ export function getGameWallpaperStatus(game: GameEntry): GameWallpaperStatus {
     };
   }
 
+  const locked=launchArt.get(game.id);
+  if(locked!==undefined && !existing?.pinnedUrl){
+    return {activeUrl:locked,activeIndex:pool.findIndex(i=>i.url===locked),total:pool.length,pinnedUrl:null,
+      autoRotate:existing?.explicitRotation?existing.autoRotate:true,customUrl:null,
+      updateTitle:poolData?.update_title??null,hasFreshUpdate:Boolean(poolData?.has_fresh_update)};
+  }
   if (pool.length === 0) {
     return {
-      activeUrl: null,
+      activeUrl: existing?.pinnedUrl??null,
       activeIndex: 0,
       total: 0,
       pinnedUrl: existing?.pinnedUrl ?? null,
@@ -993,56 +1024,35 @@ export function getGameWallpaperStatus(game: GameEntry): GameWallpaperStatus {
     };
   }
 
-  const autoRotate = existing?.autoRotate ?? false;
-  const pinnedUrl = existing?.pinnedUrl ?? null;
-
-  if (pinnedUrl) {
-    const idx = pool.findIndex((w) => w.url === pinnedUrl);
-    return {
-      activeUrl: pinnedUrl,
-      activeIndex: idx >= 0 ? idx : 0,
-      total: pool.length,
-      pinnedUrl,
-      autoRotate,
-      customUrl: null,
-      updateTitle: poolData?.update_title ?? null,
-      hasFreshUpdate: Boolean(poolData?.has_fresh_update),
-    };
+  const autoRotate=existing?.explicitRotation ? existing.autoRotate : true;
+  const pinnedUrl=existing?.pinnedUrl??null;
+  if(pinnedUrl){
+    return {activeUrl:pinnedUrl,activeIndex:Math.max(0,pool.findIndex(i=>i.url===pinnedUrl)),
+      total:pool.length,pinnedUrl,autoRotate,customUrl:null,updateTitle:poolData?.update_title??null,hasFreshUpdate:Boolean(poolData?.has_fresh_update)};
   }
-
-  let activeIdx = existing?.lastIndex ?? 0;
-  if (activeIdx < 0 || activeIdx >= pool.length) {
-    activeIdx = 0;
+  const sameSession=existing?.lastSessionId===SESSION_LAUNCH_ID;
+  const indexOf=(key?:string)=>pool.findIndex(item=>identity(item.url)===key);
+  const old=existing?.chosen??(existing?identity(pool[existing.lastIndex]?.url??""):undefined);
+  const previous=sameSession?existing?.previous:old;
+  let activeIdx=indexOf(old);
+  if(activeIdx<0)activeIdx=0;
+  // The index grows asynchronously during startup. Once alternatives arrive,
+  // advance by identity even if the initial list contained only one picture.
+  if(autoRotate&&previous&&pool.length>1&&!(sameSession && existing?.manual)){
+    const cycle=pool;
+    const idx=cycle.findIndex(i=>identity(i.url)===previous);
+    activeIdx=pool.indexOf(cycle[(idx+1)%cycle.length]);
   }
-
-  // Advance by +1 once per new app launch when autoRotate is enabled and pool has >1 wallpapers
-  if (existing && existing.lastSessionId !== SESSION_LAUNCH_ID && autoRotate && pool.length > 1) {
-    activeIdx = (activeIdx + 1) % pool.length;
-    writeRotationState(
-      game.id,
-      {
-        lastIndex: activeIdx,
-        lastSessionId: SESSION_LAUNCH_ID,
-        pinnedUrl: null,
-        autoRotate,
-        lastUpdateFingerprint: poolData?.update_fingerprint ?? existing.lastUpdateFingerprint,
-      },
-      false
-    );
-  } else if (!existing) {
-    writeRotationState(
-      game.id,
-      {
-        lastIndex: 0,
-        lastSessionId: SESSION_LAUNCH_ID,
-        pinnedUrl: null,
-        autoRotate: false,
-        lastUpdateFingerprint: poolData?.update_fingerprint ?? "",
-      },
-      false
-    );
+  if(autoRotate&&!previous && !existing?.explicitRotation)activeIdx=0;
+  if(autoRotate && previous && pool.length>1 && identity(pool[activeIdx].url)===previous && !existing?.manual)
+    activeIdx=(activeIdx+1)%pool.length;
+  const chosen=identity(pool[activeIdx].url);
+  launchArt.set(game.id,pool[activeIdx].url);
+  if(!sameSession || existing?.chosen!==chosen){
+    writeRotationState(game.id,{lastIndex:activeIdx,chosen,previous,lastSessionId:SESSION_LAUNCH_ID,
+        pinnedUrl:null,autoRotate,explicitRotation:existing?.explicitRotation,
+        lastUpdateFingerprint:poolData?.update_fingerprint??""},false);
   }
-
   return {
     activeUrl: pool[activeIdx]?.url ?? pool[0]?.url ?? null,
     activeIndex: activeIdx,
@@ -1097,7 +1107,7 @@ export function shuffleNextGameWallpaper(game: GameEntry): string | null {
   const pool = getGameWallpaperPool(game);
   if (pool.length === 0) return null;
   const existing = readRotationMap()[game.id];
-  const curIdx = existing?.lastIndex ?? 0;
+  const curIdx = getGameWallpaperStatus(game).activeIndex;
   const nextIdx = (curIdx + 1) % pool.length;
   // Clear custom override when user explicitly shuffles the gallery
   const customMap = loadCustomWallpaperMap();
@@ -1110,7 +1120,7 @@ export function shuffleNextGameWallpaper(game: GameEntry): string | null {
     }
   }
   writeRotationState(game.id, {
-    lastIndex: nextIdx,
+    lastIndex: nextIdx,chosen:identity(pool[nextIdx].url),explicitRotation:true,manual:true,
     lastSessionId: SESSION_LAUNCH_ID,
     pinnedUrl: null,
     autoRotate: existing?.autoRotate ?? true,
@@ -1128,7 +1138,7 @@ export function setGameAutoRotate(game: GameEntry, enabled: boolean): void {
     lastIndex: existing?.lastIndex ?? 0,
     lastSessionId: SESSION_LAUNCH_ID,
     pinnedUrl: enabled ? null : existing?.pinnedUrl ?? null,
-    autoRotate: enabled,
+    autoRotate: enabled,chosen:existing?.chosen,explicitRotation:true,
     lastUpdateFingerprint: existing?.lastUpdateFingerprint ?? "",
   });
 }
@@ -1234,44 +1244,18 @@ export function getPrimaryHeroUrl(game: GameEntry | null | undefined): string | 
 export function getOrderedHeroCandidates(game: GameEntry): string[] {
   const u = getGameCoverUrls(game);
   const wpStatus = getGameWallpaperStatus(game);
-  const poolData = getGameArtPool(game);
-  const online =
-    !liveArtOffline && (typeof navigator === "undefined" ? true : navigator.onLine !== false);
-  const firstPoolKind = poolData?.wallpapers?.[0]?.source_kind;
-  const hasLivePublisherUpdate =
-    firstPoolKind === "official_update" || Boolean(u.liveServiceHeroUrl);
-
-  // Clean priority:
-  // 1. User's custom upload or explicitly pinned wallpaper
-  // 2. Live-service official version updates (e.g. HoYoPlay Genshin / LoL patch splashes)
-  // 3. Curated 16:9 4K local bundled hero (0ms local, zero 404s)
-  // 4. Steam's own local official library_hero.jpg on disk (0ms local, auto-updated by Steam!)
-  // 5. Verified official remote CDN key art (hashed 2x hero, store backdrop, etc.)
   const raw = [
-    u.customHeroUrl,
-    wpStatus.pinnedUrl,
-    ...(online && hasLivePublisherUpdate ? [u.rotatedHeroUrl, u.liveServiceHeroUrl] : []),
+    u.customHeroUrl, wpStatus.pinnedUrl, wpStatus.activeUrl,
+    ...getGameWallpaperPool(game).map(w=>w.url),
     u.bundledHeroUrl,
     u.localHeroUrl,
-    ...(online
-      ? [
-          u.rotatedHeroUrl,
-          u.resolvedHeroUrl,
-          u.heroUrl,
-          u.liveServiceHeroUrl,
-          u.resolvedHeaderUrl,
-          u.headerUrl,
-        ]
-      : []),
-    u.localPortraitUrl,
-    u.bundledPortraitUrl,
   ];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const url of raw) {
     if (!url || seen.has(url)) continue;
     // Never render Steam's dark washed-out storepagebackground UI image as a wallpaper
-    if (url.toLowerCase().includes("storepagebackground")) continue;
+    if (!isBackdrop(url) && url!==u.customHeroUrl && url!==wpStatus.pinnedUrl) continue;
     seen.add(url);
     out.push(url);
   }
@@ -1293,7 +1277,7 @@ export function GameCoverArt({
   crossOrigin,
   onResolvedSrc,
 }: GameCoverArtProps) {
-  const customVer = useCustomWallpaperVersion();
+  useCustomWallpaperVersion();
   const urls = getGameCoverUrls(game);
   const appId = resolveSteamAppId(game);
   const online =
@@ -1401,7 +1385,7 @@ export function GameCoverArt({
 
   useEffect(() => {
     setLocalIdx(0);
-  }, [game.id, variant, localSig, customVer]);
+  }, [game.id, variant, localSig]);
 
   useEffect(() => {
     setRemoteIdx(0);

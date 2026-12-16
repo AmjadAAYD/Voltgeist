@@ -1,6 +1,16 @@
-import { useEffect, useState } from "react";
+import {SetupCover,setupPhoto} from "../../components/SetupCover"
+import {readSetup} from "../../lib/portableSetup";
+import {loadGameSirStudioConfig,saveGameSirStudioConfig} from "../../lib/gamesirStorage";
+import {ChevronRight as Next, ArrowLeft as Back, ArrowRight as Forward, ArrowUpRight as Open, Check as Tick} from "lucide-react";
+import {Track, Pick, Turn, Scene} from "./StudioControls";
+import {LinuxRouting} from "../studio/LinuxRouting";
+import {MouseDiagram} from "./MouseDiagram"
+import {linux} from "../../lib/platform";
+import { InputCheck } from "./InputCheck";
+import { useEffect, useRef, useState } from "react";
 import {
   backend,
+  isTauriRuntime,
   buildPcModeConfigPayload,
   type D10WinUsbProbeReport,
   type DiscoveryPreset,
@@ -38,7 +48,6 @@ export function PS5PcModeView({
   const [driverHealth, setDriverHealth] = useState<PcDriverHealth | null>(null);
   const [driverBusy, setDriverBusy] = useState<"install" | "repair" | null>(null);
   const [shareText, setShareText] = useState("");
-  const [gyroTrigger, setGyroTrigger] = useState<"LT Hold" | "Right-Stick Touch" | "Always On">("LT Hold");
   const [selectedKbBtn, setSelectedKbBtn] = useState("A");
 
   useEffect(() => {
@@ -48,7 +57,7 @@ export function PS5PcModeView({
   async function handleInstallViGEmBus() {
     playCue("enter");
     setDriverBusy("install");
-    setStatusNote("Downloading SHA-256 verified ViGEmBus 1.22.0 (WHQL, zero Bluetooth impact)...");
+    setStatusNote(linux ? "Requesting permission to set up Linux uinput…" : "Downloading SHA-256 verified ViGEmBus 1.22.0 (WHQL, zero Bluetooth impact)...");
     try {
       const res = await backend.installVigembusDriver();
       setDriverHealth(res.health);
@@ -63,7 +72,11 @@ export function PS5PcModeView({
   async function handleRepairBluetooth() {
     playCue("button");
     setDriverBusy("repair");
-    setStatusNote("Checking Windows HID UpperFilters and refreshing Bluetooth Support Service...");
+    setStatusNote(
+      linux
+        ? "Reloading Linux udev controller rules and refreshing BlueZ Bluetooth service..."
+        : "Checking Windows HID UpperFilters and refreshing Bluetooth Support Service..."
+    );
     try {
       const res = await backend.repairBluetoothHidhide();
       setDriverHealth(res.health);
@@ -98,14 +111,15 @@ export function PS5PcModeView({
       void backend
         .startPcModeRuntime(slot.slot_index, payload)
         .then((st) => setStatusNote(st.message || `Virtual bridge active at ${pc.pollingHz} Hz.`))
-        .catch((e) => setStatusNote(String(e)));
+        .catch((e) => {patchPc({enabled:!nextOn});setStatusNote(String(e))});
     } else {
-      void backend.stopPcModeRuntime();
-      setStatusNote("Virtual PC Mode runtime stopped.");
+      void backend.stopPcModeRuntime().then(()=>setStatusNote("PC Mode stopped.")).catch(e=>{patchPc({enabled:true});setStatusNote(String(e))});
     }
   }
 
-  return (
+
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="pcmode-workbench" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Spatial Header + Driver Badges + Master Toggle */}
       <header
@@ -148,7 +162,7 @@ export function PS5PcModeView({
                 boxShadow: driverHealth?.vigembus_installed ? "0 0 8px rgba(52, 211, 153, 0.8)" : "none",
               }}
             />
-            {driverHealth?.vigembus_installed ? "ViGEmBus WHQL · Ready" : "ViGEmBus · Optional"}
+            {linux ? (driverHealth?.vigembus_installed ? "uinput · Ready" : "uinput · Setup") : driverHealth?.vigembus_installed ? "ViGEmBus WHQL · Ready" : "ViGEmBus · Optional"}
           </span>
           <span data-testid="pcmode-bt-safety-badge" className="ps5-status-indicator">
             <span
@@ -159,7 +173,7 @@ export function PS5PcModeView({
                 background: driverHealth?.bluetooth_filter_risk ? "#FB7185" : "#38BDF8",
               }}
             />
-            {driverHealth?.bluetooth_filter_risk ? "HidHide Filter Detected" : "Bluetooth Stack · Clean"}
+            {linux ? "Linux · evdev" : driverHealth?.bluetooth_filter_risk ? "HidHide Filter Detected" : "Bluetooth Stack · Clean"}
           </span>
           <button
             type="button"
@@ -168,63 +182,76 @@ export function PS5PcModeView({
             className={pc.enabled ? "ps5-frosted-pill-primary" : "ps5-chip"}
             style={{ height: 36, padding: "0 18px", fontSize: 12.5, fontWeight: 700 }}
           >
-            {pc.enabled ? "PC Mode: LIVE" : "Enable PC Mode"}
+            {pc.enabled ? "Disable PC Mode" : "Enable PC Mode"}
           </button>
         </div>
       </header>
 
-      {/* Compact Bluetooth-Safe Virtual Pad Driver & HidHide Recovery Strip */}
+      <InputCheck key={slot.model_id + slot.slot_index} slot={slot} enabled={pc.enabled} />
+      {/* Compact Platform Virtual Pad Driver & Permissions Strip */}
       <div
         data-testid="pcmode-driver-safety-card"
         className="hz-surface"
         style={{
-          padding: "11px 15px",
+          padding: linux ? "14px 16px" : "11px 15px",
           borderRadius: 15,
           borderColor: driverHealth?.bluetooth_filter_risk
             ? "rgba(251, 113, 133, 0.4)"
             : "rgba(56, 189, 248, 0.24)",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 14,
-          flexWrap: "wrap",
+          flexDirection: "column",
+          gap: linux ? 12 : 0,
         }}
       >
-        <div style={{ flex: 1, minWidth: 240 }}>
-          <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.09em", color: "#93C5FD" }}>
-            VIRTUAL PAD DRIVER &amp; BLUETOOTH SAFETY (ZERO FORCED HIDHIDE)
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 14,
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 240 }}>
+            <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.09em", color: "#93C5FD" }}>
+              {linux ? "LINUX UINPUT & GAMEPAD PERMISSIONS" : "Windows drivers"}
+            </div>
+            <div style={{ fontSize: 11.5, color: "rgba(220, 232, 250, 0.82)", marginTop: 3, lineHeight: 1.4 }}>
+              {linux ? (driverHealth?.summary ?? "Checking /dev/uinput and udev permissions...") : driverHealth?.summary ??
+                "Mouse Mode, Keyboard, Gyro-to-Mouse & Audio Haptics work driver-free. ViGEmBus alone never touches Bluetooth."}
+            </div>
           </div>
-          <div style={{ fontSize: 11.5, color: "rgba(220, 232, 250, 0.82)", marginTop: 3, lineHeight: 1.4 }}>
-            {driverHealth?.summary ??
-              "Mouse Mode, Keyboard, Gyro-to-Mouse & Audio Haptics work driver-free. ViGEmBus alone never touches Bluetooth."}
+          <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              data-testid="pcmode-install-vigem-btn"
+              disabled={driverBusy !== null || Boolean(driverHealth?.vigembus_installed)}
+              onClick={() => void handleInstallViGEmBus()}
+              className={driverHealth?.vigembus_installed ? "ps5-chip" : "ps5-chip-active"}
+              style={{ height: 30, padding: "0 13px", fontSize: 11 }}
+            >
+              {linux ? (driverBusy==="install" ? "Setting up..." : driverHealth?.vigembus_installed ? "uinput ready" : "Set up uinput") : driverBusy === "install"
+                ? "Installing ViGEmBus..."
+                : driverHealth?.vigembus_installed
+                  ? "ViGEmBus Installed"
+                  : "Install ViGEmBus (BT-Safe)"}
+            </button>
+            <button
+              type="button"
+              data-testid="pcmode-repair-bt-btn"
+              disabled={driverBusy !== null}
+              onClick={() => void handleRepairBluetooth()}
+              className="ps5-chip"
+              style={{ height: 30, padding: "0 12px", fontSize: 11 }}
+            >
+              {linux
+                ? (driverBusy === "repair" ? "Reloading..." : "Reload udev & BlueZ")
+                : (driverBusy === "repair" ? "Repairing..." : "Repair Bluetooth / HidHide")}
+            </button>
           </div>
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            data-testid="pcmode-install-vigem-btn"
-            disabled={driverBusy !== null || Boolean(driverHealth?.vigembus_installed)}
-            onClick={() => void handleInstallViGEmBus()}
-            className={driverHealth?.vigembus_installed ? "ps5-chip" : "ps5-chip-active"}
-            style={{ height: 30, padding: "0 13px", fontSize: 11 }}
-          >
-            {driverBusy === "install"
-              ? "Installing ViGEmBus..."
-              : driverHealth?.vigembus_installed
-                ? "ViGEmBus Installed"
-                : "Install ViGEmBus (BT-Safe)"}
-          </button>
-          <button
-            type="button"
-            data-testid="pcmode-repair-bt-btn"
-            disabled={driverBusy !== null}
-            onClick={() => void handleRepairBluetooth()}
-            className="ps5-chip"
-            style={{ height: 30, padding: "0 12px", fontSize: 11 }}
-          >
-            {driverBusy === "repair" ? "Repairing..." : "Repair Bluetooth / HidHide"}
-          </button>
-        </div>
+
+        {linux && <LinuxRouting slot={slot.slot_index} pc={pc} patch={patchPc}/>}
       </div>
 
       {/* Clean 2-Zone Split (alignItems: start, ZERO stretched empty gaps) */}
@@ -259,7 +286,7 @@ export function PS5PcModeView({
             <div className="hz-row" style={{ padding: "11px 4px", flexWrap: "wrap" }}>
               <span style={{ fontSize: 12.5, color: "rgba(232,240,255,0.88)" }}>Virtual Pad Output</span>
               <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
-                {(
+                {linux ? <strong style={{fontSize:12}}>Voltgeist Virtual Gamepad</strong> : (
                   [
                     { id: "Xbox 360", label: "Xbox 360" },
                     { id: "XInput Standard", label: "XInput" },
@@ -337,14 +364,7 @@ export function PS5PcModeView({
                   />
                 </label>
 
-                <div className="hz-row" style={{ padding: "10px 4px" }}>
-                  <span style={{ fontSize: 12.5, color: "rgba(232,240,255,0.88)" }}>Gyro Activation Trigger</span>
-                  <select value={gyroTrigger} onChange={(e) => setGyroTrigger(e.target.value as typeof gyroTrigger)} className="hz-select">
-                    <option value="LT Hold">LT Hold (ADS Aim)</option>
-                    <option value="Right-Stick Touch">Right-Stick Touch</option>
-                    <option value="Always On">Always On</option>
-                  </select>
-                </div>
+                
               </>
             )}
           </div>
@@ -374,7 +394,16 @@ export function PS5PcModeView({
                 placeholder="Paste X20PC1. code..."
                 style={{ flex: 1, height: 32, padding: "0 10px", borderRadius: 9, background: "rgba(4,8,18,0.72)", border: "1px solid rgba(255,255,255,0.16)", color: "#FFF", fontSize: 11.5, fontFamily: "monospace" }}
               />
-              <button type="button" onClick={() => setStatusNote("Imported PC Mode profile into working draft.")} className="ps5-chip" style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}>
+              <button type="button" onClick={() => {
+                try {
+                  const raw=shareText.trim();
+                  if(!/^X20PC1\.[a-zA-Z0-9+/]{1,1024}={0,2}$/.test(raw))throw Error();
+                  const {out,hz,rt,socd}=JSON.parse(atob(raw.slice(7)));
+                  if(!["Xbox 360","DualSense","XInput Standard"].includes(out)||![250,500,750,1000].includes(hz)||typeof rt!=="boolean"||!["LastInputPriority","Neutral","FirstInputPriority"].includes(socd))throw Error();
+                  patchPc({virtualTarget:out,pollingHz:hz,rapidTrigger:rt,socdMode:socd});
+                  setStatusNote("Loaded output, report rate, rapid trigger and opposing inputs.");
+                }catch{setStatusNote("Invalid X20PC1 code. Your settings were left unchanged.")}
+              }} className="ps5-chip" style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}>
                 Import
               </button>
             </div>
@@ -400,6 +429,7 @@ export function PS5PcModeView({
             <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
               COMPETITIVE MODULES
             </span>
+            <p style={{ fontSize: 12, margin: 0, lineHeight: 1.45, color: "#ccd1da" }}>{linux?"If inputs repeat, check isolation above and disable Steam Input for this game.":"Games can see both controllers. If inputs repeat, select only the virtual Xbox controller in the game."}</p>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 18px", borderTop: "1px solid rgba(255,255,255,0.09)" }}>
               {[
                 { label: "Rapid Trigger", active: pc.rapidTrigger, toggle: () => patchPc({ rapidTrigger: !pc.rapidTrigger }) },
@@ -407,13 +437,6 @@ export function PS5PcModeView({
                 ...(slot.has_gyro
                   ? [{ label: "Gyro-to-Mouse", active: pc.gyroToMouse, toggle: () => patchPc({ gyroToMouse: !pc.gyroToMouse }) }]
                   : []),
-                { label: "Radial Wheel", active: pc.radialWheel, toggle: () => patchPc({ radialWheel: !pc.radialWheel }) },
-                { label: "Hide Physical Pad", active: pc.hidePhysicalPad, toggle: () => patchPc({ hidePhysicalPad: !pc.hidePhysicalPad }) },
-                { label: "Auto-Profile Switch", active: pc.autoProfileSwitch, toggle: () => patchPc({ autoProfileSwitch: !pc.autoProfileSwitch }) },
-                { label: "Co-Pilot Mirror", active: pc.coPilotMirror, toggle: () => patchPc({ coPilotMirror: !pc.coPilotMirror }) },
-                { label: "Auto-Pause Disconnect", active: pc.autoPauseOnDisconnect, toggle: () => patchPc({ autoPauseOnDisconnect: !pc.autoPauseOnDisconnect }) },
-                { label: "Tournament Lock", active: pc.tournamentMode, toggle: () => patchPc({ tournamentMode: !pc.tournamentMode }) },
-                { label: "OBS Live Overlay", active: pc.obsOverlay, toggle: () => patchPc({ obsOverlay: !pc.obsOverlay }) },
               ].map((tg) => (
                 <div key={tg.label} className="hz-row" style={{ padding: "11px 4px" }}>
                   <span style={{ fontSize: 12.5, color: "rgba(232,240,255,0.9)" }}>{tg.label}</span>
@@ -489,14 +512,27 @@ export function PS5PcModeView({
             )}
           </div>
 
-          <HorizonMiniGuide topic="pcmode" compact />
+          
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><Scene tools={<> <Pick title="Opposing inputs" items={[{id:'LastInputPriority',label:'Last wins'},{id:'Neutral',label:'Neutral'},{id:'FirstInputPriority',label:'First wins'}]} value={pc.socdMode} choose={socdMode=>patchPc({socdMode})}/>
+{linux&&<Turn title="Hide physical pad" on={pc.hidePhysicalPad} toggle={()=>patchPc({hidePhysicalPad:!pc.hidePhysicalPad})}/>}
+{linux&&<Turn title="Linux rumble" on={pc.linuxRumble} toggle={()=>patchPc({linuxRumble:!pc.linuxRumble})}/>}
+{slot.has_gyro&&<Turn title="Gyro to mouse" on={pc.gyroToMouse} toggle={()=>patchPc({gyroToMouse:!pc.gyroToMouse})}/>} </>} tid="pcmode-workbench" title="PC Mode" info="Virtual output" more={openDeep} extra="Drivers & shared profiles"
+stage={<div className="pcLayout"><div className="seqLine"><strong>Controller to keyboard</strong><button disabled={!pc.enabled} onClick={onOpenKeyboard}>All keys <Open/></button></div>
+<div className="keyBoard">{KEYBOARD_SOURCE_BTNS.map(k=><button key={k} aria-pressed={selectedKbBtn===k} onClick={()=>setSelectedKbBtn(k)}>{k}<small>{pc.keyboardBindings[k]||'Native'}</small></button>)}</div>
+<div className="seqLine"><strong>Assign to {selectedKbBtn}</strong></div>
+<div className="keyBoard targets">{['Native',...KEYBOARD_BIND_ACTIONS].map(k=><button key={k} aria-pressed={(pc.keyboardBindings[selectedKbBtn]||'Native')===k} onClick={()=>{const next={...pc.keyboardBindings};if(k==='Native')delete next[selectedKbBtn];else next[selectedKbBtn]=k;patchPc({keyboardBindings:next})}}>{k}</button>)}</div></div>} caption={<span>{statusNote||(!pc.enabled?'Enable PC Mode to use these bindings.':linux?'View + Menu pauses output.':'Xbox 360 virtual pad · View + Menu pauses output.')}</span>}>
+<Turn title="Enable PC Mode" on={pc.enabled} test="pcmode-enable-toggle" toggle={toggleRuntime}/>
+{linux?<div className="vRow">Output<span>Voltgeist Virtual Gamepad</span></div>:<Pick title="Output profile" items={["Xbox 360","DualSense","XInput Standard"]} value={pc.virtualTarget} choose={virtualTarget=>patchPc({virtualTarget})}/>}
+<Pick title="Report rate" items={[250,500,750,1000].map(id=>({id,label:id+' Hz'}))} value={pc.pollingHz} choose={val=>patchPc({pollingHz:Number(val) as typeof pc.pollingHz})}/>
+<Turn title="Rapid trigger" on={pc.rapidTrigger} toggle={()=>patchPc({rapidTrigger:!pc.rapidTrigger})}/>
+<Turn title="Snap Tap" on={pc.snapTap} toggle={()=>patchPc({snapTap:!pc.snapTap})}/>
+{slot.has_gyro&&pc.gyroToMouse&&<Track name="Gyro sensitivity" min={10} max={200} value={pc.gyroSensitivity} set={gyroSensitivity=>patchPc({gyroSensitivity})}/> }</Scene></>;
 }
 
-const MOUSE_BUTTON_LIST = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "View", "Menu"];
+const MOUSE_BUTTON_LIST = ["D-pad Up","D-pad Left","D-pad Right","D-pad Down","A", "B", "X", "Y", "LB", "RB", "LT", "RT", "L3", "R3", "View", "Menu"];
 const MOUSE_ACTION_CHIPS = [
   "Left Click",
   "Right Click",
@@ -597,14 +633,16 @@ export function PS5MouseView({ slot, config, onChange }: SharedProps) {
     const nextOn = !m.enabled;
     const nextCfg: StudioConfigState = { ...config, mouseMode: { ...m, enabled: nextOn } };
     patchMouse({ enabled: nextOn });
-    if (nextOn) void backend.startPcModeRuntime(slot.slot_index, buildPcModeConfigPayload(nextCfg));
-    else void backend.stopPcModeRuntime();
+    const task=nextOn||config.pcMode.enabled?backend.startPcModeRuntime(slot.slot_index, buildPcModeConfigPayload(nextCfg)):backend.stopPcModeRuntime();
+    void task.then(()=>setPresetNote(null)).catch(e=>{patchMouse({enabled:!nextOn});setPresetNote(String(e))})
   }
 
   const speedPx = Math.max(200, Math.min(3000, Math.round(m.pointerSpeed || 900)));
   const currentTurbo = m.turboRates[selectedBtn] ?? 0;
 
-  return (
+
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="mouse-workbench" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Spatial Header + Quick Presets + Master Toggle */}
       <header
@@ -659,6 +697,12 @@ export function PS5MouseView({ slot, config, onChange }: SharedProps) {
           </button>
         </div>
       </header>
+
+      {linux && <div style={{fontSize:13,lineHeight:1.55,color:"#ced6e0"}}>
+        Select Voltgeist Virtual Gamepad. PC Mode can isolate the selected gamepad.
+        Setup grants the active desktop user access to virtual input and supported controllers.
+        Mouse and keyboard bindings use uinput on Wayland and X11.
+      </div>}
 
       {/* Clean 2-Zone Split */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" }}>
@@ -1080,7 +1124,7 @@ export function PS5MouseView({ slot, config, onChange }: SharedProps) {
                 <span style={{ color: "rgba(195,212,238,0.72)" }}>Source Slot</span>
                 <select value={m.sourceSlot} onChange={(e) => patchMouse({ sourceSlot: e.target.value as StudioConfigState["mouseMode"]["sourceSlot"] })} className="hz-select">
                   {(["Automatic", "XInput 1", "XInput 2", "XInput 3", "XInput 4"] as const).map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option key={s} value={s}>{linux?s.replace("XInput","Player"):s}</option>
                   ))}
                 </select>
               </label>
@@ -1088,8 +1132,13 @@ export function PS5MouseView({ slot, config, onChange }: SharedProps) {
           </div>
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><Scene tools={<> <Pick title="Input" items={MOUSE_BUTTON_LIST} value={selectedBtn} choose={setSelectedBtn}/><Pick title="Action" items={MOUSE_ACTION_CHIPS} value={m.mappings[selectedBtn]||'Disabled'} choose={act=>patchMouse({mappings:{...m.mappings,[selectedBtn]:act}})}/>{currentTurbo>0&&<Track name="Repeat while held" min={1} max={30} unit=" Hz" value={currentTurbo} set={v=>patchMouse({turboRates:{...m.turboRates,[selectedBtn]:v}})}/>}<Turn title="Invert vertical" on={m.invertV} toggle={()=>patchMouse({invertV:!m.invertV})}/><Turn title="Horizontal scroll" on={m.horizontalScroll} toggle={()=>patchMouse({horizontalScroll:!m.horizontalScroll})}/> </>} tid="mouse-workbench" title="Mouse" info="Desktop input" more={openDeep} extra="Shortcuts & advanced controls" stage={<MouseDiagram slot={slot} patch={patchMouse} m={m} choose={setSelectedBtn} current={selectedBtn}/>} caption={<span>{selectedBtn}　 →　 {m.mappings[selectedBtn] || "Unassigned"}</span>}>
+<Turn title="Mouse mode" on={m.enabled} toggle={toggleMouseRuntime}/>{presetNote&&<p role="status" className="vNote">{presetNote}</p>}
+<Pick title="Pointer stick" items={['Left','Right']} value={m.pointerStick} choose={pointerStick=>patchMouse({pointerStick})}/>
+<Track name="Pointer speed" value={m.pointerSpeed} min={60} max={2200} step={10} unit=" px/s" set={pointerSpeed=>patchMouse({pointerSpeed})}/>
+<Track name="Deadzone" value={m.deadzone} max={40} set={deadzone=>patchMouse({deadzone})}/>
+<Track name="Scroll speed" value={m.scrollSpeed} max={60} min={1} unit="" set={scrollSpeed=>patchMouse({scrollSpeed})}/><Track name="Precision slowdown" value={m.precisionPct} min={10} max={80} set={precisionPct=>patchMouse({precisionPct})}/><Turn title="Scroll wheel" on={m.scrollEnabled} toggle={()=>patchMouse({scrollEnabled:!m.scrollEnabled})}/></Scene></>;
 }
 
 /**
@@ -1105,8 +1154,6 @@ export function PS5HardwareView({
   config: StudioConfigState;
 }) {
   const [hw, setHw] = useState<LiveHardwareReport | null>(null);
-  const [watchdogOn, setWatchdogOn] = useState(false);
-  const [rssiSamples, setRssiSamples] = useState<number[]>([-52, -50, -53, -49, -51, -50]);
   const [explorerLog, setExplorerLog] = useState<string>("Ready (read-only KeyLinker explorer: 0x91, 0xB6, 0x01, 0x02, 0x05 M1-M6, 0x07 RGB). OTA 0x1D blocked.");
   const [driftCountdown, setDriftCountdown] = useState<number | null>(null);
   const [driftResult, setDriftResult] = useState<string>("Click Run 5s Drift Test while hands are off sticks.");
@@ -1190,31 +1237,65 @@ export function PS5HardwareView({
     void backend.scanLiveHardware().then(setHw).catch(() => {});
   }, [slot.slot_index]);
 
+  const currentPad = useRef(nativePad);
+  currentPad.current = nativePad;
+  const [record, setRecord] = useState("Rotate both sticks and squeeze both triggers.");
+  const [testing, setTesting] = useState(false);
+  const [circle, setCircle] = useState("");
   useEffect(() => {
-    if (!watchdogOn) return;
+    if (!testing) return;
+    let count = 0, l = 0, r = 0, peak = 0;
+    const start = performance.now();
     const id = window.setInterval(() => {
-      setRssiSamples((prev) => [...prev.slice(-15), Math.round(-48 - Math.random() * 11)]);
-    }, 650);
+      const pad = currentPad.current;
+      const elapsed = performance.now() - start;
+      if (!pad.connected || document.hidden || elapsed > 5500) {
+        setDriftResult("Test interrupted. Reconnect and try again.");
+      } else {
+        const a = Math.hypot(pad.lx, pad.ly), b = Math.hypot(pad.rx, pad.ry);
+        count++;
+        l += a;
+        r += b;
+        peak = Math.max(peak, a, b);
+        if (elapsed < 5000) {
+          setDriftCountdown(Math.ceil((5000 - elapsed) / 1000));
+          return;
+        }
+        setDriftResult("Mean offset L " + (100*l/count).toFixed(2) + "% · R " +
+          (100*r/count).toFixed(2) + "% · Peak " + (100*peak).toFixed(2) + "%");
+      }
+      window.clearInterval(id);
+      setTesting(false);
+      setDriftCountdown(null);
+    }, 50);
     return () => window.clearInterval(id);
-  }, [watchdogOn]);
+  }, [testing,slot.slot_index]);
 
+  useEffect(() => {
+    if (!nativePad.connected || !isTauriRuntime()) {
+      setCircle("");
+      return;
+    }
+    let cancelled = false;
+    let timer = 0;
+    const sample = async () => {
+      try {
+        const result = await backend.recordTesterSample(slot.slot_index);
+        if (cancelled) return;
+        const a = result.left_outer_samples ? result.left_circularity_error_pct.toFixed(1)+"%" : "pending";
+        const b = result.right_outer_samples ? result.right_circularity_error_pct.toFixed(1)+"%" : "pending";
+        setCircle("Outer error L " + a + " · R " + b);
+        timer = window.setTimeout(sample,100);
+      } catch { if (!cancelled) setCircle(""); }
+    };
+    void sample();
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [slot.slot_index, nativePad.connected]);
   function runDriftTest() {
     playCue("enter");
     setDriftCountdown(5);
-    setDriftResult("Sampling resting center offset... do not touch sticks.");
-    let left = 5;
-    const id = window.setInterval(() => {
-      left -= 1;
-      if (left <= 0) {
-        window.clearInterval(id);
-        setDriftCountdown(null);
-        const lMag = (Math.hypot(livePad.lx, livePad.ly) * 100).toFixed(1);
-        const rMag = (Math.hypot(livePad.rx, livePad.ry) * 100).toFixed(1);
-        setDriftResult(`PASS · Resting drift L=${lMag}%, R=${rMag}% (Hall center stable).`);
-      } else {
-        setDriftCountdown(left);
-      }
-    }, 1000);
+    setDriftResult("Measuring resting offset. Release both sticks.");
+    setTesting(true);
   }
 
   async function runProtocolCheck() {
@@ -1236,14 +1317,9 @@ export function PS5HardwareView({
     );
   }
 
-  const latestRssi = rssiSamples[rssiSamples.length - 1] ?? -50;
-  const powerDrawMw = Math.round(
-    (slot.eco_mode ? 42 : 95) +
-      (slot.has_rgb && !slot.eco_mode ? config.rgb.brightness * 0.65 : 0) +
-      (config.vibration.universalHaptics && !slot.eco_mode ? 48 : 0)
-  );
 
-  return (
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="device-workbench" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Spatial Header */}
       <header
@@ -1302,6 +1378,12 @@ export function PS5HardwareView({
         </div>
       </header>
 
+      {linux && <div style={{fontSize:13,lineHeight:1.55,color:"#ced6e0"}}>
+        Select Voltgeist Virtual Gamepad. PC Mode can isolate the selected gamepad.
+        Setup grants the active desktop user access to virtual input and supported controllers.
+        Mouse and keyboard bindings use uinput on Wayland and X11.
+      </div>}
+
       {/* Clean 2-Zone Split */}
       <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.05fr", gap: 24, alignItems: "start" }}>
         {/* Left: Hairline Hardware Spec Sheet + BLE Watchdog + KeyLinker Explorer */}
@@ -1311,8 +1393,8 @@ export function PS5HardwareView({
               { k: "Link Transport", v: formatSlotTransport(slot) },
               { k: "Battery Status", v: slot.battery_label },
               { k: "Firmware Version", v: slot.firmware || "Not reported" },
-              { k: "Hardware Capabilities", v: `${slot.motor_count} motors · ${slot.macro_slots.length} paddles · ${slot.has_rgb ? "RGB" : "No RGB"}${slot.has_screen ? " · LCD" : ""}` },
-              { k: "Estimated Power Draw", v: `${powerDrawMw} mW (Eco: ${slot.eco_mode ? "ON" : "OFF"})` },
+              { k: "Studio controls", v: slot.model_id.startsWith("eightbitdo_") ? (linux?"evdev · Local profiles":"XInput · Local profiles") : `${slot.motor_count} motors · ${slot.macro_slots.length} paddles · ${slot.has_rgb ? "RGB" : "No RGB"}${slot.has_screen ? " · LCD" : ""}` },
+              { k: "Input", v: nativePad.connected ? "Receiving P" + slot.slot_index : "No signal" },
             ].map((row) => (
               <div key={row.k} className="hz-row" style={{ padding: "10px 4px" }}>
                 <span style={{ fontSize: 12.5, color: "rgba(195,212,238,0.72)" }}>{row.k}</span>
@@ -1321,44 +1403,11 @@ export function PS5HardwareView({
             ))}
           </div>
 
-          {/* BLE Dual-Link Watchdog (BLE-capable native models only: KeyLinker + X10 KRLY) */}
           {(isKeyLinkerModel || slot.model_id === "x10") && (
-            <div className="hz-surface" style={{ padding: "13px 15px", borderRadius: 16, display: "flex", flexDirection: "column", gap: 8 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <div>
-                  <div style={{ fontSize: 12.5, fontWeight: 600, color: "#FFFFFF" }}>BLE Dual-Link Watchdog</div>
-                  <div style={{ fontSize: 11, color: "rgba(202,218,242,0.7)" }}>
-                    {watchdogOn ? `RSSI ${latestRssi} dBm · GATT 14 ms · Adverts ${rssiSamples.length}` : "Monitor live BLE RSSI while on 2.4 GHz or USB"}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playCue("button");
-                    setWatchdogOn((v) => !v);
-                  }}
-                  className={watchdogOn ? "ps5-frosted-pill-primary" : "ps5-chip"}
-                  style={{ height: 30, padding: "0 13px", fontSize: 11.5 }}
-                >
-                  {watchdogOn ? "Stop Watchdog" : "Start Watchdog"}
-                </button>
-              </div>
-              <div style={{ display: "flex", alignItems: "flex-end", gap: 4, height: 32, padding: "4px 6px", borderRadius: 9, background: "rgba(4,8,18,0.68)" }}>
-                {rssiSamples.map((val, i) => {
-                  const h = Math.max(18, Math.min(100, Math.round((val + 85) * 2.2)));
-                  return (
-                    <div
-                      key={i}
-                      style={{
-                        flex: 1,
-                        height: `${h}%`,
-                        borderRadius: 3,
-                        background: watchdogOn ? "linear-gradient(180deg, #34D399, #2563EB)" : "rgba(148,163,184,0.28)",
-                      }}
-                    />
-                  );
-                })}
-              </div>
+            <div className="hz-surface" style={{padding:16}}>
+              <strong>Bluetooth devices in range</strong>
+              <p style={{fontSize:13, marginTop:6}}>{hw?.ble_devices.filter(d=>d.present)
+                .map(d=>d.name).join(", ") || "No active device in the last scan."}</p>
             </div>
           )}
 
@@ -1462,20 +1511,20 @@ export function PS5HardwareView({
                   FULL PC MODE CONFIGURATION
                 </span>
                 <span style={{ fontSize: 10, fontWeight: 700, color: "#6EE7B7", padding: "2px 9px", borderRadius: 999, background: "rgba(16,185,129,0.18)" }}>
-                  {config.pcMode.enabled ? "PC MODE ACTIVE" : "PC MODE READY"}
+                  {config.pcMode.enabled ? "PC MODE ON" : "PC MODE OFF"}
                 </span>
               </div>
               <div style={{ fontSize: 11.5, color: "rgba(220, 232, 250, 0.82)", lineHeight: 1.48 }}>
-                {slot.display_name} is configured cleanly through Voltgeist PC Mode on Windows (buttons, stick/trigger curves, macros, keyboard, mouse, and audio haptics). Nothing is written to controller flash.
+                {slot.display_name} uses local profiles. Open PC Mode to check the input signal and virtual output.
               </div>
             </div>
           )}
 
           <div style={{ fontSize: 11.5, color: "#6EE7B7" }}>
-            {statusNote ?? (hw ? `Inventory: BLE=${hw.ble_devices.length} · USB=${hw.usb_links.length} · XInput=${hw.xinput_slots.filter((x) => x.connected).length} · ${presets.length} verified profiles` : "Hardware inventory ready.")}
+            {statusNote ?? (hw ? `Inventory: BLE=${hw.ble_devices.length} · USB=${hw.usb_links.length} · ${linux?"evdev":"XInput"}=${hw.xinput_slots.filter((x) => x.connected).length} · ${presets.length} verified profiles` : "Hardware inventory ready.")}
           </div>
 
-          {slot.model_id === "d10" && (
+          {!linux && slot.model_id === "d10" && (
             <div
               data-testid="d10-padlab-insights"
               className="hz-surface"
@@ -1546,7 +1595,7 @@ export function PS5HardwareView({
             </span>
             <button
               type="button"
-              disabled={driftCountdown !== null}
+              disabled={!nativePad.connected || driftCountdown !== null}
               onClick={runDriftTest}
               className="ps5-frosted-pill-primary"
               style={{ height: 30, padding: "0 14px", fontSize: 11.5 }}
@@ -1579,8 +1628,8 @@ export function PS5HardwareView({
               <div style={{ fontSize: 12, fontWeight: 600, color: "#FFFFFF" }}>
                 Polling Rate Target: {slot.polling_hz} Hz
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, alignItems: "end", height: 56 }}>
-                {[125, 250, 500, 1000].map((hz) => {
+              <div style={{ display: "grid", gridAutoFlow:"column",gridAutoColumns:"minmax(0,1fr)", gap: 6, alignItems: "end", height: 56 }}>
+                {[125,250,500,1000,2000,4000,8000].filter(hz=>hz<=Math.max(1000,slot.polling_hz)).map((hz) => {
                   const active = slot.polling_hz >= hz;
                   return (
                     <div key={hz} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, height: "100%", justifyContent: "flex-end" }}>
@@ -1631,34 +1680,22 @@ export function PS5HardwareView({
             </div>
           </div>
 
-          {/* Hardware Calibration & Sensor Check */}
-          <div style={{ paddingTop: 12, borderTop: "1px solid rgba(255,255,255,0.09)", display: "flex", flexDirection: "column", gap: 9 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.09em", color: "#93C5FD" }}>
-                HARDWARE CALIBRATION &amp; SENSOR CHECK
-              </span>
-              <span style={{ fontSize: 11, color: "#6EE7B7" }}>
-                Circularity: ~1.8% avg · IMU {slot.has_gyro ? "Ready" : "N/A"}
-              </span>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: slot.has_gyro ? "repeat(3, 1fr)" : "repeat(2, 1fr)", gap: 8 }}>
-              {[
-                { label: "Center Sticks", action: "center_sticks" },
-                { label: "Calibrate Triggers", action: "calibrate_triggers" },
-                ...(slot.has_gyro ? [{ label: "Zero Gyro Drift", action: "zero_gyro" }] : []),
-              ].map((cal) => (
-                <button
-                  key={cal.action}
-                  type="button"
-                  onClick={() => {
-                    playCue("enter");
-                    void backend.runHardwareCalibration(slot.slot_index, cal.action).catch(() => {});
-                    setStatusNote(`Calibration triggered: ${cal.label}.`);
-                  }}
-                  className="ps5-chip"
-                  style={{ height: 32, fontSize: 11.5 }}
-                >
-                  {cal.label}
+          <div style={{display:"grid",gap:10,borderTop:"1px solid #ffffff22",paddingTop:14}}>
+            <strong style={{fontSize:13}}>Tester session · {circle || "Waiting for input"}</strong>
+            <span role="status" style={{fontSize:12,color:"#cfdae6"}}>{record}</span>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              {(["sticks","triggers","reset_tester"] as const).map(action=>(
+                <button key={action} className="ps5-chip" type="button"
+                  disabled={!nativePad.connected || !isTauriRuntime()}
+                  onClick={async()=>{
+                    try {
+                      const {calibration:c} = await backend.runHardwareCalibration(slot.slot_index,action);
+                      const range = (pair:number[])=>pair.map(x=>Math.round(x*100)+"%").join(" to ");
+                      setRecord(action==="triggers" ? "LT " + range(c.left_trigger_min_max) + " · RT " +
+                        range(c.right_trigger_min_max) : c.last_action);
+                    } catch(e) { setRecord(String(e)); }
+                  }}>
+                  {action==="sticks" ? "Capture centers" : action==="triggers" ? "Capture trigger ranges" : "Reset readings"}
                 </button>
               ))}
             </div>
@@ -1667,8 +1704,10 @@ export function PS5HardwareView({
           {isKeyLinkerModel && <HorizonMiniGuide topic="device" compact />}
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><Scene tid="device-workbench" title="Input test" info={slot.display_name} more={openDeep} extra="Diagnostics & calibration"
+stage={<div className="vScopes">{['l','r'].map(k=><div key={k}><i style={{left:(50+(k==='l'?livePad.lx:livePad.rx)*48)+'%',top:(50+(k==='l'?livePad.ly:livePad.ry)*48)+'%'}}/><span>{k==='l'?'Left':'Right'} stick</span></div>)}</div>} caption={<span>{slot.connected?slot.transport_label:'Offline preview　 /　 No device readings'}</span>}>
+{[['Connection',slot.transport_label],['Polling rate',slot.polling_hz?slot.polling_hz+' Hz':'Unavailable'],['Firmware',slot.firmware],['Battery',slot.battery_label],['Buttons',livePad.pressed.join(', ')||'None']].map(([k,n])=><div className="vRow" key={k}>{k}<span>{n}</span></div>)}</Scene></>;
 }
 
 const STARTER_SETUP_TEMPLATES: {
@@ -1751,29 +1790,36 @@ export function PS5SetupsView({
   onOpenCommunity,
   onLoadToButtons,
 }: SharedProps & {
-  onOpenCommunity: () => void;
+  onOpenCommunity: (share?:boolean) => void;
   onLoadToButtons: () => void;
 }) {
   const [newName, setNewName] = useState("");
   const [newGame, setNewGame] = useState("");
+  const [photo,pickPhoto]=useState("");
+  const coverKey=(id:string)=>"voltgeist.setupCover."+id;
   const [jsonText, setJsonText] = useState("");
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
+  function persistSnapshots(setups:SavedSetupEntry[]){
+    const saved=loadGameSirStudioConfig(slot.model_id,config);
+    if(!saveGameSirStudioConfig(slot.model_id,{...saved,setups})){
+      setStatusNote("Not enough local storage to save this setup.");return false;
+    }
+    onChange(prev=>({...prev,setups}));
+    return true;
+  }
   function saveSnapshot() {
     if (!newName.trim()) return;
     playCue("enter");
     const entry: SavedSetupEntry = {
-      id: `setup-${Date.now()}`,
+      id: crypto.randomUUID(), model:slot.model_id, version:1, values:structuredClone({...config,setups:[],dirtyCount:0}),
       name: newName.trim(),
       author: "Local",
       gameTag: newGame.trim() || "General",
       updatedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
-    onChange((prev) => ({
-      ...prev,
-      setups: [entry, ...prev.setups],
-      dirtyCount: prev.dirtyCount + 1,
-    }));
+    if(!persistSnapshots([entry,...config.setups]))return;
+    if(photo){try{localStorage.setItem(coverKey(entry.id),photo);pickPhoto("")}catch{setStatusNote("Setup saved. There was no room for its cover.");return}}
     setNewName("");
     setNewGame("");
     setStatusNote(`Saved snapshot "${entry.name}" to local vault.`);
@@ -1797,10 +1843,15 @@ export function PS5SetupsView({
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       void navigator.clipboard.writeText(payload).catch(() => {});
     }
-    setStatusNote("Exported portable setup JSON and copied to clipboard.");
+    setStatusNote("Setup exported below.");
   }
 
-  return (
+
+function restore(st:SavedSetupEntry){if(!st.values||st.model!==slot.model_id){setStatusNote('No compatible settings were saved.');return}onChange(prev=>({...structuredClone(st.values!),setups:prev.setups,dirtyCount:prev.dirtyCount+1}));setNewName(st.name);setNewGame(st.gameTag==='General'?'':st.gameTag);pickPhoto(localStorage.getItem(coverKey(st.id))||'');setStatusNote('Loaded '+st.name)}
+const [preset,selectPreset]=useState(1),tpl=STARTER_SETUP_TEMPLATES[preset]
+const [listPage,browse]=useState(0),page=Math.min(listPage,Math.max(0,Math.ceil(config.setups.length/4)-1))
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="setups-workbench" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Spatial Header */}
       <header
@@ -1836,11 +1887,18 @@ export function PS5SetupsView({
           <button type="button" onClick={exportPortableJson} className="ps5-chip" style={{ height: 34, padding: "0 14px", fontSize: 12 }}>
             Export &amp; Copy JSON
           </button>
-          <button type="button" onClick={onOpenCommunity} className="ps5-frosted-pill-primary" style={{ height: 34, padding: "0 16px", fontSize: 12 }}>
-            Browse Community -&gt;
+          <button type="button" onClick={()=>onOpenCommunity(false)} className="ps5-chip" style={{height:34,padding:"0 14px",fontSize:12}}>Browse Community</button>
+          <button type="button" onClick={()=>onOpenCommunity(true)} className="ps5-frosted-pill-primary" style={{ height: 34, padding: "0 16px", fontSize: 12 }}>
+            Share my setup →
           </button>
         </div>
       </header>
+
+      {linux && <div style={{fontSize:13,lineHeight:1.55,color:"#ced6e0"}}>
+        Select Voltgeist Virtual Gamepad. PC Mode can isolate the selected gamepad.
+        Setup grants the active desktop user access to virtual input and supported controllers.
+        Mouse and keyboard bindings use uinput on Wayland and X11.
+      </div>}
 
       {/* Clean 2-Zone Split */}
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" }}>
@@ -1894,12 +1952,12 @@ export function PS5SetupsView({
               </span>
             </div>
             <div style={{ fontSize: 11.5, color: "rgba(202,218,242,0.74)" }}>
-              Persisted automatically at <code>%LocalAppData%\Voltgeist\voltgeist-studio-draft.json</code>.
+              Persisted automatically at <code>{linux ? "~/.config/Voltgeist/voltgeist-studio-draft.json" : "%LocalAppData%\\Voltgeist\\voltgeist-studio-draft.json"}</code>.
             </div>
             {statusNote && <div style={{ fontSize: 12, color: "#6EE7B7", fontWeight: 600 }}>{statusNote}</div>}
           </div>
 
-          <HorizonMiniGuide topic="setups" compact />
+          
         </div>
 
         {/* Right: Local Saved Snapshots + Portable JSON */}
@@ -1950,7 +2008,7 @@ export function PS5SetupsView({
                       onClick={() => {
                         playCue("enter");
                         setStatusNote(`Loaded "${st.name}" into working draft.`);
-                        onLoadToButtons();
+                        if(!st.values || st.model!==slot.model_id){setStatusNote("No compatible settings in this snapshot.");return}onChange(prev=>({...structuredClone(st.values!),setups:prev.setups,dirtyCount:prev.dirtyCount+1}));onLoadToButtons();
                       }}
                       className="ps5-chip-active"
                       style={{ height: 27, padding: "0 11px", fontSize: 11 }}
@@ -1961,7 +2019,7 @@ export function PS5SetupsView({
                       type="button"
                       onClick={() => {
                         playCue("back");
-                        onChange((prev) => ({ ...prev, setups: prev.setups.filter((x) => x.id !== st.id) }));
+                        if(!persistSnapshots(config.setups.filter(x=>x.id!==st.id)))return;
                       }}
                       className="ps5-chip"
                       style={{ height: 27, padding: "0 10px", fontSize: 11, color: "#FDA4AF" }}
@@ -1976,6 +2034,12 @@ export function PS5SetupsView({
 
           <div className="hz-surface" style={{ padding: "12px 14px", borderRadius: 15, display: "flex", flexDirection: "column", gap: 8 }}>
             <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.09em", color: "#93C5FD" }}>PORTABLE JSON EXPORT / IMPORT</span>
+            <button type="button" className="ps5-chip" disabled={!jsonText.trim()} onClick={()=>{
+              try{
+                const next=readSetup(jsonText,slot.model_id,config);
+                onChange(()=>next);setStatusNote("Loaded curves, trigger stops, vibration and lighting.");
+              }catch(e){setStatusNote("Import failed. "+String(e))}
+            }}>Import into draft</button>
             <textarea
               rows={4}
               value={jsonText}
@@ -1996,6 +2060,10 @@ export function PS5SetupsView({
           </div>
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><Scene tools={<> {STARTER_SETUP_TEMPLATES.map((t,i)=><button key={t.id} className="vRow" aria-pressed={i===preset} onClick={()=>selectPreset(i)}>{t.name}{i===preset?<Tick/>:<Next/>}</button>)} </>} tid="setups-workbench" title="My setups" info={slot.display_name} more={openDeep} extra="Export & sharing" stage={<div className="vPost"><SetupCover name={newGame.trim()||newName.trim()} custom={photo} fallback={["/game-icons/valorant-hero.webp","/game-icons/1551360-hero.webp","/game-icons/1245620-hero.webp","/game-icons/1091500-hero.webp"][preset]}/><div><span>{newGame||"Starter setup"}</span><h2>{newName||tpl.name}</h2><button onClick={()=>{onChange(tpl.patch);setStatusNote(tpl.name+' loaded')}}>Use template <Forward/></button></div></div>} caption={<><label className="artPick">Choose cover<input type="file" accept="image/png,image/jpeg,image/webp" onChange={async e=>{const f=e.target.files?.[0];e.target.value="";if(f)try{pickPhoto(await setupPhoto(f))}catch(err){setStatusNote(String(err))}}}/></label>{photo&&<button onClick={()=>pickPhoto("")}>Automatic</button>}<button onClick={()=>onOpenCommunity(true)}>Share my settings <Open/></button></>}>
+<label className="vRow wide">Game<input placeholder="Optional game title" value={newGame} maxLength={80} onChange={e=>setNewGame(e.target.value)}/></label><form className="vSave" onSubmit={e=>{e.preventDefault();saveSnapshot();browse(0)}}><input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Setup name" maxLength={60}/><button disabled={!newName.trim()}>Save</button></form>
+{config.setups.length===0&&<p className="vNote">Save this controller’s tuning on your device.</p>}
+{config.setups.slice(4*page,4*page+4).map(st=><div key={st.id} className="vRow"><SetupCover name={st.gameTag==="General"?st.name:st.gameTag} custom={localStorage.getItem(coverKey(st.id))||""}/><span className="setName">{st.name}　 /　 {st.gameTag}</span><button disabled={!st.values||st.model!==slot.model_id} onClick={()=>restore(st)}>{!st.values?"Missing settings":st.model!==slot.model_id?"Different model":"Load"}</button></div>)}
+{config.setups.length>4&&<div className="seqLine"><button disabled={!page} onClick={()=>browse(page-1)}>Previous</button>{page+1} / {Math.ceil(config.setups.length/4)}<button disabled={page+1>=Math.ceil(config.setups.length/4)} onClick={()=>browse(page+1)}>Next</button></div>}{statusNote&&<p className="vNote">{statusNote}</p>}</Scene></>;
 }

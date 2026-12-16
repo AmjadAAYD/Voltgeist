@@ -38,12 +38,6 @@ function getActuatorForSlot(slotIndex: number): TriggerRumbleActuator | null {
   if (preferred?.connected && preferred.vibrationActuator?.playEffect) {
     return preferred.vibrationActuator;
   }
-  for (let i = 0; i < pads.length; i += 1) {
-    const gp = pads[i] as GamepadWithActuator | null | undefined;
-    if (gp?.connected && gp.vibrationActuator?.playEffect) {
-      return gp.vibrationActuator;
-    }
-  }
   return null;
 }
 
@@ -86,6 +80,44 @@ export async function playTriggerRumbleFrame(
     });
     return res === "complete" || res === "preempted";
   } catch {
+    return false;
+  }
+}
+
+/**
+ * Fires a non-blocking overlapping `"trigger-rumble"` frame so a 50-65 ms streaming loop
+ * can seamlessly preempt a 160 ms frame without motor spin-down gaps between ticks.
+ */
+export function fireTriggerRumbleFrame(
+  slotIndex: number,
+  leftGripPct: number,
+  rightGripPct: number,
+  leftTrigPct: number,
+  rightTrigPct: number,
+  durationMs: number,
+  onError?: () => void
+): boolean {
+  const act = getActuatorForSlot(slotIndex);
+  if (!act?.playEffect) return false;
+  if (Array.isArray(act.effects) && !act.effects.includes("trigger-rumble")) {
+    return false;
+  }
+  const clamp01 = (pct: number) => Math.max(0, Math.min(1, pct / 100));
+  try {
+    const p = act.playEffect("trigger-rumble", {
+      startDelay: 0,
+      duration: Math.max(40, Math.min(4000, Math.round(durationMs))),
+      strongMagnitude: clamp01(leftGripPct),
+      weakMagnitude: clamp01(rightGripPct),
+      leftTrigger: clamp01(leftTrigPct),
+      rightTrigger: clamp01(rightTrigPct),
+    });
+    void p.catch(() => {
+      onError?.();
+    });
+    return true;
+  } catch {
+    onError?.();
     return false;
   }
 }

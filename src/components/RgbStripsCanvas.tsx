@@ -1,7 +1,9 @@
+import {liveStrips} from "./LiveController";
 import { useEffect, useRef } from "react";
 import type { RgbEffectKind, RgbHardwareMode } from "../views/studio/studioConfig";
 
 interface RgbStripsCanvasProps {
+  livePreview?:boolean;
   colorHex: string;
   brightness: number; // 0..100
   hardwareMode: RgbHardwareMode;
@@ -64,7 +66,7 @@ export function RgbStripsCanvas({
   ambientLeftRgb,
   ambientRightRgb,
   off = false,
-  height = 230,
+  height = 230, livePreview=false,
 }: RgbStripsCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef({
@@ -285,6 +287,7 @@ export function RgbStripsCanvas({
       const y1 = Math.max(28, H * 0.30 - stripH * 0.5);
       const y2 = Math.max(y1 + stripH + 34, H * 0.72 - stripH * 0.5);
 
+      if(livePreview&&stateRef.current.effect==="none")liveStrips(sampleLed,tSec);
       drawStrip(m, y1, W - m * 2, stripH, 0, tSec, "LEFT LED STRIP · 18-SEGMENT OPTICAL DIFFUSER");
       drawStrip(m, y2, W - m * 2, stripH, 1, tSec, "RIGHT LED STRIP · 18-SEGMENT OPTICAL DIFFUSER");
     };

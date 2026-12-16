@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -eu
+dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+desktop="${XDG_CURRENT_DESKTOP:-}:${XDG_SESSION_DESKTOP:-}"
+if [[ -n "${GAMESCOPE_WAYLAND_DISPLAY:-}" || "${desktop,,}" == *gamescope* || "${VOLTGEIST_GAMESCOPE:-}" == 1 || "${1:-}" == --existing ]]; then
+  if [[ "${1:-}" == --existing ]]; then shift; fi
+  export VOLTGEIST_GAMESCOPE=1
+  exec "$dir/voltgeist" "$@"
+fi
+if ! command -v gamescope >/dev/null; then
+  echo 'Gamescope unavailable. Opening Voltgeist in the desktop session.' >&2
+  exec "$dir/voltgeist" "$@"
+fi
+export VOLTGEIST_GAMESCOPE=1
+exec gamescope -w 1280 -h 800 -f -- "$dir/voltgeist" "$@"

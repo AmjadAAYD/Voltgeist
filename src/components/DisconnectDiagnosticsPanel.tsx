@@ -207,8 +207,7 @@ export function DisconnectDiagnosticsPanel() {
               lineHeight: 1.48,
             }}
           >
-            Separates USB port / power resets from wireless 2.4 GHz RF drops, firmware reboots, and
-            battery sags on 8000 Hz &amp; wireless pads (G7 Pro 8K, Cyclone 2, EasySMX).
+            Recording the selected player. USB inventory covers the whole PC. Input gaps include idle time. Causes are estimates.
           </p>
         </div>
 
@@ -282,7 +281,7 @@ export function DisconnectDiagnosticsPanel() {
             accent: (snap?.total_drops ?? 0) > 0 ? "#FDA4AF" : "#6EE7B7",
           },
           {
-            label: "Micro-Stalls (>250ms)",
+            label: "Input changes over 250 ms apart",
             value: String(snap?.micro_stalls_over_250ms ?? 0),
             accent: (snap?.micro_stalls_over_250ms ?? 0) > 0 ? "#FCD34D" : "#E2E8F0",
           },
@@ -383,8 +382,8 @@ export function DisconnectDiagnosticsPanel() {
             }}
           >
             {armed
-              ? "Watching live USB PnP & XInput packets in the background. Leave Voltgeist open or minimized to tray while playing; any disconnect/reconnect will be captured with exact cause."
-              : "Click 'Start Watchdog' before launching a game to capture mid-game disconnects, offline duration, and whether the USB receiver reset or stayed online."}
+              ? "Recording the selected player. USB inventory covers the whole PC. Input gaps include idle time. Causes are estimates."
+              : "Start recording before play. Brief interruptions between samples may be missed."}
           </div>
         ) : (
           snap.events.map((ev) => (
@@ -426,7 +425,7 @@ export function DisconnectDiagnosticsPanel() {
                 </span>
               </div>
               <div style={{ fontSize: 13, fontWeight: 600, color: "#FDE68A" }}>
-                Likely Cause: {ev.cause_label}
+                Possible cause · {ev.cause_label}
               </div>
               <div style={{ fontSize: 12.5, color: "rgba(226, 238, 248, 0.84)" }}>{ev.summary}</div>
               <div style={{ fontSize: 12, color: "#86EFAC" }}>Recommended Fix: {ev.fix_hint}</div>

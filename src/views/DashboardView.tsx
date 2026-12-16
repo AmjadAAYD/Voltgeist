@@ -1,14 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { backend, type DailyGamePick, type GameEntry, type PlayerSlot } from "../bridge";
+import { backend,  type GameEntry, type PlayerSlot } from "../bridge";
 import { GameCoverArt } from "../lib/gameCovers";
 import { HardwareRender, formatSlotTransport } from "../components/HardwareRender";
 import { useEscapeLayer } from "../lib/escapeStack";
+import { linux } from "../lib/platform";
 
 interface DashboardViewProps {
   slot: PlayerSlot;
   flipped: boolean;
   games: GameEntry[];
-  dailyPick: DailyGamePick | null;
   onToggleEco: (slotIndex: number) => void;
   onOpenEcoDetails: () => void;
   onEditSetup: () => void;
@@ -16,7 +16,6 @@ interface DashboardViewProps {
   onRescanGames: () => void;
   onAddGameExe: (exePath: string, title?: string) => Promise<void>;
   onAddGameFolder: (folderPath: string) => Promise<void>;
-  onRollDaily: () => void;
   onFuzzyAddGame: (query: string) => Promise<void>;
 }
 
@@ -24,7 +23,6 @@ export function DashboardView({
   slot,
   flipped,
   games,
-  dailyPick,
   onToggleEco,
   onOpenEcoDetails,
   onEditSetup,
@@ -32,7 +30,6 @@ export function DashboardView({
   onRescanGames,
   onAddGameExe,
   onAddGameFolder,
-  onRollDaily,
   onFuzzyAddGame,
 }: DashboardViewProps) {
   const [selectedGameId, setSelectedGameId] = useState<string | null>(null);
@@ -46,15 +43,10 @@ export function DashboardView({
   useEscapeLayer(addMode !== "closed", () => setAddMode("closed"));
   useEscapeLayer(alertsOpen, () => setAlertsOpen(false));
 
-  const orderedGames = [...games].sort((a, b) => {
-    if (dailyPick && a.id === dailyPick.game_id) return -1;
-    if (dailyPick && b.id === dailyPick.game_id) return 1;
-    return 0;
-  });
+  const orderedGames = [...games];
 
   const selectedGame =
     (selectedGameId ? orderedGames.find((g) => g.id === selectedGameId) : null) ??
-    (dailyPick ? orderedGames.find((g) => g.id === dailyPick.game_id) : null) ??
     orderedGames[0] ??
     null;
 
@@ -369,62 +361,6 @@ export function DashboardView({
               Games &amp; profiles
             </h2>
 
-            {dailyPick && (
-              <div
-                data-testid="daily-pick-card"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "4px 12px 4px 10px",
-                  borderRadius: 999,
-                  backgroundColor: "rgba(61, 139, 255, 0.14)",
-                  border: "1px solid rgba(125, 182, 255, 0.34)",
-                  minWidth: 0,
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: "#7DB6FF",
-                    textTransform: "uppercase",
-                  }}
-                >
-                  Play Today
-                </span>
-                <span
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    color: "#EDF2F8",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {dailyPick.title}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onRollDaily();
-                    setSelectedGameId(null);
-                  }}
-                  data-testid="roll-daily-btn"
-                  style={{
-                    background: "rgba(255, 255, 255, 0.12)",
-                    border: "1px solid rgba(175, 200, 255, 0.28)",
-                    borderRadius: 999,
-                    color: "#EDF2F8",
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: "2px 9px",
-                    cursor: "pointer",
-                  }}
-                >
-                  Roll
-                </button>
-              </div>
-            )}
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
@@ -542,7 +478,9 @@ export function DashboardView({
                   No games linked yet
                 </div>
                 <div style={{ fontSize: 13, color: "#9AA9C4", maxWidth: 520, lineHeight: 1.45 }}>
-                  Scan Steam, Epic, and Riot libraries automatically, or add any game executable or folder to bind per-game controller setups.
+                  {linux
+                    ? "Scan Steam, Heroic, Lutris, and desktop game entries automatically, or add any game binary or folder to bind per-game controller setups."
+                    : "Scan Steam, Epic, and Riot libraries automatically, or add any game executable or folder to bind per-game controller setups."}
                 </div>
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
@@ -560,14 +498,13 @@ export function DashboardView({
                   className="x20-btn x20-btn-sm"
                   style={{ minHeight: 36, height: 36, padding: "0 16px" }}
                 >
-                  + Add Title or .exe
+                  {linux ? "+ Add Title or Binary" : "+ Add Title or .exe"}
                 </button>
               </div>
             </div>
           ) : (
             orderedGames.map((game) => {
               const isSelected = selectedGame?.id === game.id;
-              const isToday = dailyPick?.game_id === game.id;
 
               return (
                 <button
@@ -620,24 +557,6 @@ export function DashboardView({
                       }}
                     />
 
-                    {isToday && (
-                      <span
-                        style={{
-                          position: "absolute",
-                          top: 8,
-                          left: 8,
-                          padding: "3px 8px",
-                          borderRadius: 6,
-                          backgroundColor: "#287CE9",
-                          color: "#FFFFFF",
-                          fontSize: 10,
-                          fontWeight: 700,
-                          boxShadow: "0 2px 8px rgba(0,0,0,0.45)",
-                        }}
-                      >
-                        TODAY
-                      </span>
-                    )}
 
                     <span
                       style={{

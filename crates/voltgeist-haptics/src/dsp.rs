@@ -51,7 +51,7 @@ pub enum ComfortLevel {
 
 impl Default for ComfortLevel {
     fn default() -> Self {
-        Self::Feather
+        Self::Balanced
     }
 }
 
@@ -72,6 +72,10 @@ pub enum SoundboardPreset {
 }
 
 fn default_pct_100() -> u8 {
+    100
+}
+
+fn default_boost_100() -> u16 {
     100
 }
 
@@ -111,6 +115,8 @@ pub struct HapticsConfig {
     pub menu_mute: bool,
     #[serde(default = "default_motor_roles")]
     pub motor_roles: [String; 4],
+    #[serde(default = "default_boost_100")]
+    pub pc_rumble_boost_pct: u16,
 }
 
 impl Default for HapticsConfig {
@@ -132,6 +138,7 @@ impl Default for HapticsConfig {
             stereo_cues: true,
             menu_mute: true,
             motor_roles: default_motor_roles(),
+            pc_rumble_boost_pct: 100,
         }
     }
 }
@@ -285,15 +292,16 @@ pub fn analyze_pcm_frame(
 
     let comfort_mul = match cfg.comfort {
         ComfortLevel::Feather => 0.65,
-        ComfortLevel::Balanced => 0.85,
-        ComfortLevel::FullPunch => 1.0,
+        ComfortLevel::Balanced => 0.95,
+        ComfortLevel::FullPunch => 1.25,
     };
+    let boost_mul = (f32::from(cfg.pc_rumble_boost_pct.min(200)) / 100.0).clamp(0.0, 2.0);
     let mood_mul = match cfg.music_mood {
         MusicMood::Chill => 0.72,
-        MusicMood::Vocals => 0.90,
-        MusicMood::Club => 1.05,
+        MusicMood::Vocals => 0.92,
+        MusicMood::Club => 1.08,
     };
-    let gain = master * comfort_mul * mood_mul;
+    let gain = master * comfort_mul * mood_mul * boost_mul;
     let scale = |pct: u8, energy: f32| -> u8 {
         let energy_boost = 0.55 + (energy / 100.0).min(0.8);
         ((f32::from(pct) * gain * energy_boost).round() as u8).min(100)

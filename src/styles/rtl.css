@@ -1,0 +1,11 @@
+:root[dir=rtl] body {font-family:"Segoe UI",Tahoma,Arial,sans-serif}
+:root[dir=rtl] :is(button,label,h1,h2,h3,h4,span,p,small,div,input,textarea,select,strong){letter-spacing:normal!important}
+:root[dir=rtl] :is(.vgSettings,.communityDesk,.studioDesk,dialog,[role=dialog]){text-align:start}
+:root[dir=rtl] :is(.vgSettings nav button,.languageGrid button,.hz-row,[style*="text-align: left"]){text-align:start!important}
+:root[dir=rtl] .vgSettings>header+div>div:first-child{padding-right:0!important;padding-left:1.6vw!important;border-right:0!important;border-left:1px solid #ffffff16}
+:root[dir=rtl] .vgSettings section.scroll-clean{padding:1.2vh 0 6vh 1vw}
+:root[dir=rtl] :is([data-testid="ps5-settings-close"] svg,.lucide-chevron-right,.lucide-arrow-left,.lucide-arrow-right){scale:-1 1}
+:root[dir=rtl] :is(.keyBed,.inputPad,code,kbd,pre,input[type=number],input[type=url],input[type=email],input[type=range],canvas){direction:ltr;unicode-bidi:isolate}
+:root[dir=rtl] :is(textarea,input[type=text],input[type=search],[contenteditable=true]){unicode-bidi:plaintext}
+:root[dir=rtl] .vgSettings section h2{line-height:1.38}
+:root[dir=rtl] .languageGrid bdi{unicode-bidi:isolate}

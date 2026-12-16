@@ -1,3 +1,6 @@
+import {SetupCover} from "../../components/SetupCover"
+import {ArrowLeft as Back} from "lucide-react";
+import {Track, Pick, Turn, Scene, Still} from "./StudioControls";
 import { useEffect, useState } from "react";
 import {
   backend,
@@ -9,6 +12,7 @@ import { playCue } from "../../audio";
 import { decodeGameSirConnectCode, encodeGameSirConnectCode } from "../../lib/gamesirCodec";
 import { getGameSirModelSpec } from "../../lib/gamesirModels";
 import {
+  bankDepth,
   buildGameSirFullApplyPayload,
   GAMESIR_BUTTON_NAMES,
   GAMESIR_KEYCODES,
@@ -61,11 +65,12 @@ export function GameSirOverviewExtension({
   if (!spec) return null;
 
   const activeBank = ws.banks[ws.activeBank] ?? ws.banks[1];
-  const banksToShow: GameSirBankNumber[] = spec.hasShiftLayer
-    ? [1, 2, 3, 4, 5]
-    : spec.profileBankCount === 3
-      ? [1, 2, 3]
-      : [1, 2, 3, 4];
+  // Onboard menu shows normal profiles only (1..4 or 1..3 on G7 SE).
+  // Bank 5 is the Shift Layer and stays scoped to the Buttons tab instead of the main profile menu.
+  const banksToShow: GameSirBankNumber[] = spec.profileBankCount === 3
+    ? [1, 2, 3]
+    : [1, 2, 3, 4];
+  const activeProfileLabel = ws.activeBank === 5 ? "Shift Layer" : `Profile ${ws.activeBank}`;
 
   async function handleReadFromPad() {
     playCue("button");
@@ -85,7 +90,7 @@ export function GameSirOverviewExtension({
         lightProfile: lightData,
         homeRing: ringData,
       }));
-      setNote(`Read Onboard Bank ${ws.activeBank} from ${slot.display_name}.`);
+      setNote(`Read Onboard ${activeProfileLabel} from ${slot.display_name}.`);
       playCue("success");
     } catch (e) {
       setNote(e instanceof Error ? e.message : String(e));
@@ -94,7 +99,7 @@ export function GameSirOverviewExtension({
     }
   }
 
-  async function handleFlashToPad() {
+  async function handleFlashToPad(preview=false) {
     playCue("enter");
     setBusy(true);
     try {
@@ -104,6 +109,11 @@ export function GameSirOverviewExtension({
         studioConfig,
         ws
       );
+      if(preview){
+        const writes=await backend.gamesirPreview(fullPayload);
+        setNote("Offline preview · "+writes.length+" register changes · "+writes.reduce((sum,w)=>sum+w.data.length,0)+" bytes · No device write");
+        return;
+      }
       const rep = await backend.gamesirApplyFullConfig(fullPayload);
       setNote(rep.summary);
       playCue("success");
@@ -181,10 +191,10 @@ export function GameSirOverviewExtension({
             {spec.officialApp} · Onboard Flash &amp; Sync
           </div>
           <div style={{ marginTop: 3, fontFamily: "var(--font-display)", fontSize: 20, fontWeight: 400, color: "#FFFFFF", letterSpacing: "-0.015em" }}>
-            {spec.displayName} Hardware Banks
+            {spec.displayName} Onboard Profiles
           </div>
           <div style={{ marginTop: 4, fontSize: 12.5, color: "rgba(210, 224, 245, 0.72)", lineHeight: 1.45 }}>
-            {spec.identityBadges.join("  ·  ")}
+            Select a profile to edit its local copy. Read loads it from the controller. Save writes your edits to that slot.
           </div>
         </div>
 
@@ -200,26 +210,29 @@ export function GameSirOverviewExtension({
               }}
             />
             {probe?.connected
-              ? `VID 0x3537 Live · FW ${probe.firmware?.controller || "Ready"}`
-              : "Offline Mode · Auto-Saved"}
+              ? probe.summary.toLowerCase().includes("paused vendor hid")
+                ? "Coexistence Mode · Official App Open"
+                : `VID 0x3537 Live · FW ${probe.firmware?.controller || "Ready"}`
+              : "Offline · editing a local copy"}
           </span>
+          <button type="button" className="ps5-frosted-pill" disabled={busy} onClick={()=>void handleFlashToPad(true)}>Check offline</button>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy||!probe?.connected||slot.eco_mode}
             onClick={() => void handleReadFromPad()}
             className="ps5-frosted-pill"
             style={{ height: 38, padding: "0 18px", fontSize: 12.5 }}
           >
-            Read Bank {ws.activeBank}
+            Read {activeProfileLabel}
           </button>
           <button
             type="button"
-            disabled={busy}
+            disabled={busy||!probe?.connected||slot.eco_mode}
             onClick={() => void handleFlashToPad()}
             className="ps5-frosted-pill-primary"
             style={{ height: 38, padding: "0 20px", fontSize: 12.5 }}
           >
-            {busy ? "Syncing..." : `Flash Bank ${ws.activeBank} to Pad`}
+            {busy ? "Syncing..." : `Save ${activeProfileLabel} to Pad`}
           </button>
         </div>
       </div>
@@ -236,7 +249,7 @@ export function GameSirOverviewExtension({
               type="button"
               onClick={() => {
                 playCue("nav");
-                mutateWs((p) => ({ ...p, activeBank: b }));
+                mutateWs(p=>({...p,activeBank:b,dzPrecise:{...p.dzPrecise,lsStart:prof.left_stick.deadzone.start,rsStart:prof.right_stick.deadzone.start,ltStart:prof.lt.deadzone.start,rtStart:prof.rt.deadzone.start,ltEnd:prof.lt.deadzone.end,rtEnd:prof.rt.deadzone.end}}));
                 // Sync the selected GameSir bank's real deadzones, curves, triggers & motors into StudioConfig!
                 onUpdateConfig((prev) => {
                   const toPct = (v: number) => Math.max(0, Math.min(100, Math.round((v / 255) * 100)));
@@ -248,6 +261,7 @@ export function GameSirOverviewExtension({
                   const rsP2 = rsPts[rsPts.length - 1] ?? [171, 171];
                   return {
                     ...prev,
+                    ...(prev.pcMode.g7OutputBits && spec?.stickResolutionMode==="shared" ? {pcMode:{...prev.pcMode,g7OutputBits:bankDepth(ws,b)}} : {}),
                     activeEdgeSlot: (b <= 4 ? b : prev.activeEdgeSlot) as 1 | 2 | 3 | 4,
                     gate: prof.left_stick.square || prof.right_stick.square ? "Square" : "Circular",
                     curves: {
@@ -300,23 +314,23 @@ export function GameSirOverviewExtension({
                     dirtyCount: 0,
                   };
                 });
-                if (b <= 4) {
+                if (b <= 4 && probe?.connected && !slot.eco_mode) {
                   void backend.gamesirSwitchProfile(b).then((m) => setNote(m)).catch(() => {});
                 } else {
-                  setNote("Editing Shift Layer (Bank 5) synced into Studio controls");
+                  setNote(isShift?"Editing alternate controls":"Editing local profile "+b);
                 }
               }}
-              className={active ? "ps5-gloss-tile-active" : "ps5-gloss-tile"}
+              aria-pressed={active} className="onPadArt"
               style={{
                 padding: "12px 14px",
                 textAlign: "left",
               }}
             >
-              <div style={{ fontSize: 10.5, fontWeight: 600, color: active ? "#FFFFFF" : "rgba(205, 220, 244, 0.65)" }}>
-                {isShift ? "Shift Layer · Bank 5" : `Bank ${b}`}
+              <SetupCover name={prof.name.replace(/^Bank \d+ · /,"")}/><div style={{ fontSize: 10.5, fontWeight: 600, color: active ? "#FFFFFF" : "rgba(205, 220, 244, 0.65)" }}>
+                {isShift ? "Shift Layer" : `Profile ${b}`}
               </div>
               <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 3, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", color: "#FFFFFF" }}>
-                {prof.name}
+                {prof.name.replace(/^Bank \d+ · /,"")}
               </div>
               <div style={{ fontSize: 11, color: active ? "rgba(235, 243, 255, 0.85)" : "rgba(186, 204, 232, 0.62)", marginTop: 3 }}>
                 {reportRateCodeToHz(prof.fun.report_rate)} Hz · RS DZ {prof.right_stick.deadzone.start}%
@@ -394,10 +408,10 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
         <div>
           <div style={{ fontSize: 12, fontWeight: 500, color: "rgba(210, 224, 245, 0.66)" }}>
-            3-Key Chords, 0-30 Hz Turbo &amp; {spec.hasShiftLayer ? "Shift Layer (Bank 5)" : "Hardware Remaps"}
+            Press up to three buttons together · {spec.hasShiftLayer ? "Shift Layer" : "Hardware Remaps"}
           </div>
           <div style={{ fontSize: 15.5, fontWeight: 500, color: "#FFFFFF", marginTop: 2 }}>
-            Hardware Chord Mapping ({ws.activeBank === 5 ? "Shift Layer · Bank 5" : `Bank ${ws.activeBank}`})
+            Button combinations ({ws.activeBank === 5 ? "Shift Layer" : `Profile ${ws.activeBank}`})
           </div>
         </div>
         {spec.hasShiftLayer && (
@@ -410,7 +424,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
             className={ws.activeBank === 5 ? "ps5-frosted-pill-primary" : "ps5-frosted-pill"}
             style={{ height: 32, padding: "0 14px", fontSize: 12 }}
           >
-            {ws.activeBank === 5 ? "Editing Shift Layer (Back to Bank 1)" : "Switch to Shift Layer (Bank 5)"}
+            {ws.activeBank === 5 ? "Editing Shift Layer (Back to Profile 1)" : "Edit Shift Layer"}
           </button>
         )}
       </div>
@@ -444,7 +458,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
                 onClick={() => {
                   playCue("button");
                   mutateWs((p) => ({ ...p, tarantulaAbxyLayout: layout }));
-                  updateBank((b) => ({ ...b, fun: { ...b.fun, abxy_swap: layout === "switch" } }));
+                  updateBank((b) => ({ ...b, fun: { ...b.fun, switch_abxy_swap: layout === "switch" } }));
                 }}
                 className={ws.tarantulaAbxyLayout === layout ? "ps5-frosted-pill-primary" : "ps5-frosted-pill"}
                 style={{ height: 30, padding: "0 13px", fontSize: 11.5 }}
@@ -488,7 +502,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 12.5, fontWeight: 700, color: "#FFFFFF" }}>
-            3-Key Simultaneous Chord for {GAMESIR_BUTTON_NAMES[selectedBtnIdx]}
+            When you press {GAMESIR_BUTTON_NAMES[selectedBtnIdx]}
           </div>
           {[0, 1, 2].map((slotPos) => (
             <select
@@ -510,7 +524,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
             >
               {GAMESIR_KEYCODES.map((k) => (
                 <option key={k.code} value={k.code}>
-                  {slotPos === 0 ? "Key 1: " : `Chord ${slotPos + 1}: `}{k.label} ({k.group})
+                  {k.code===0?(slotPos===0?"Original button":"Add another output"):`Output ${slotPos+1} · ${k.label}`}
                 </option>
               ))}
             </select>
@@ -528,7 +542,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
                   }))
                 }
               />
-              <span>Hardware Turbo ({curBtn.turbo_enabled ? `${curBtn.turbo_speed} Hz` : "Off"})</span>
+              <span>Repeat while held ({curBtn.turbo_enabled ? `${curBtn.turbo_speed} Hz` : "Off"})</span>
             </label>
             <input
               type="range"
@@ -599,6 +613,7 @@ export function GameSirButtonsExtension({ slot, ws, mutateWs }: GameSirModulePro
 // ---------------------------------------------------------------------------
 
 export function GameSirCurvesExtension({
+  studioConfig,
   slot,
   ws,
   mutateWs,
@@ -653,7 +668,12 @@ export function GameSirCurvesExtension({
     );
   }
 
-  return (
+
+const depth=bankDepth(ws)
+const setBits=(n:number)=>{mutateWs(p=>({...p,resolutionByBank:{...p.resolutionByBank,[p.activeBank]:n}}));onUpdateConfig(p=>({...p,pcMode:{...p.pcMode,g7OutputBits:p.pcMode.g7OutputBits==null?undefined:n}}))}
+const changeFine=(key:"lsStart"|"rsStart",value:number)=>{const s=key==='lsStart'?'left_stick':'right_stick';mutateWs(p=>({...p,dzPrecise:{...p.dzPrecise,[key]:value}}));updateBank(b=>({...b,[s]:{...b[s],deadzone:{...b[s].deadzone,start:Math.round(value)}}}))}
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div
       data-testid="gamesir-curves-extension"
       className="ps5-gloss-panel"
@@ -706,10 +726,10 @@ export function GameSirCurvesExtension({
       </div>
 
       {/* Row 2: Model-Specific Hardware Stick Parameters (0.1% 16-bit DZ on 8K, Resolution on G7 Pro / 8K, Sensitivity on G7 Pro / G7 SE, Raw Trajectory) */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+      <div className="depthGrid" style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(min(340px,100%),1fr))",gap:16 }}>
         {/* Hardware Trajectory: Circle vs Raw 1:1 */}
         <div style={{ padding: "10px 12px", borderRadius: 12, background: "rgba(5, 10, 22, 0.68)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 11.5, fontWeight: 600, color: "#E2ECFA" }}>Hardware Stick Trajectory (Raw Mode)</div>
+          <div style={{ fontSize: 11.5, fontWeight: 600, color: "#E2ECFA" }}>Stick movement</div>
           <div style={{ display: "flex", gap: 6 }}>
             <button
               type="button"
@@ -731,39 +751,54 @@ export function GameSirCurvesExtension({
               className={activeBank.right_stick.square !== 0 ? "ps5-frosted-pill-primary" : "ps5-frosted-pill"}
               style={{ flex: 1, height: 28, fontSize: 11 }}
             >
-              Raw (Unfiltered 1:1)
+              Raw
             </button>
           </div>
         </div>
 
         {/* Stick Resolution (Shared on G7 Pro 8K 0x0030, Independent L/R on G7 Pro 0x32/0x52) */}
-        {spec.stickResolutionMode !== "none" && (
-          <div style={{ padding: "10px 12px", borderRadius: 12, background: "rgba(5, 10, 22, 0.68)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={{ fontSize: 11.5, fontWeight: 600, color: "#E2ECFA" }}>
-              Hardware Stick Resolution ({spec.stickResolutionMode === "shared" ? "Shared 0x0030" : "L / R Independent"})
+        {spec.stickResolutionMode === "shared" && (
+          <section className="hz-surface" style={{padding:"14px 16px",display:"grid",gap:9,gridColumn:"1 / -1",gridRow:1}} data-testid="g7-shared-depth">
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline"}}>
+              <label htmlFor="g7-depth" style={{fontSize:14,fontWeight:600}}>Stick resolution · Both sticks</label>
+              <output htmlFor="g7-depth" style={{fontVariantNumeric:"tabular-nums",fontSize:18}}>{bankDepth(ws)} bit</output>
             </div>
-            <div style={{ display: "flex", gap: 6 }}>
-              {([10, 11, 12] as const).map((bits) => {
-                const cur = spec.stickResolutionMode === "shared" ? ws.stickResolutionShared : ws.stickResolutionRight;
-                return (
-                  <button
-                    key={bits}
-                    type="button"
-                    onClick={() =>
-                      mutateWs((p) =>
-                        spec.stickResolutionMode === "shared"
-                          ? { ...p, stickResolutionShared: bits }
-                          : { ...p, stickResolutionLeft: bits, stickResolutionRight: bits }
-                      )
-                    }
-                    className={cur === bits ? "ps5-frosted-pill-primary" : "ps5-frosted-pill"}
-                    style={{ flex: 1, height: 28, fontSize: 11 }}
-                  >
-                    {bits}-Bit
-                  </button>
-                );
-              })}
+            <input id="g7-depth" type="range" min={8} max={12} step={1}
+              value={bankDepth(ws)} aria-valuetext={bankDepth(ws)+" bits"}
+              style={{width:"100%",accentColor:"#f3f5f7",margin:0}}
+              onChange={e=>{
+                const bits = e.currentTarget.valueAsNumber as GameSirWorkspaceState["stickResolutionShared"];
+                mutateWs(p=>({...p,resolutionByBank:{...p.resolutionByBank,[p.activeBank]:bits}}));
+                onUpdateConfig(p=>({...p,pcMode:{...p.pcMode,g7OutputBits:p.pcMode.g7OutputBits==null?undefined:bits}}));
+              }}/>
+            <div aria-hidden="true" style={{display:"flex",justifyContent:"space-between",color:"#c4cad4",fontSize:12,padding:"0 3px"}}>
+              {[8,9,10,11,12].map(n=><span key={n}>{n}</span>)}
             </div>
+            <label style={{display:"flex",alignItems:"center",gap:8,fontSize:13}}>
+              <input type="checkbox" checked={studioConfig.pcMode.g7OutputBits===bankDepth(ws)}
+                onChange={e=>{
+                  const bits=e.target.checked ? bankDepth(ws) : undefined;
+                  onUpdateConfig(p=>({...p,pcMode:{...p.pcMode,g7OutputBits:bits}}));
+                }}/>
+              Limit PC Mode output to {(2**bankDepth(ws)).toLocaleString("en-US")} levels per axis
+            </label>
+            <small style={{lineHeight:1.5,color:"#bdc5d2"}}>
+              Apply requests {bankDepth(ws)} bits on bank {ws.activeBank}. Firmware may still output more steps.
+              {" "}{studioConfig.pcMode.enabled ? "Select the virtual Xbox controller in your game for the limit." : "Enable PC Mode and select the virtual Xbox controller in your game for the limit."}
+            </small>
+          </section>
+        )}
+        {spec.stickResolutionMode === "independent" && (
+          <div style={{display:"grid",gap:8}}>
+            {(["Left","Right"] as const).map(side=>{
+              const key = side === "Left" ? "stickResolutionLeft" : "stickResolutionRight";
+              return <div key={side} style={{display:"flex",gap:6,alignItems:"center"}}>
+                <span style={{fontSize:12,width:95}}>{side} resolution</span>
+                {([10,11,12] as const).map(bits=><button type="button" key={bits}
+                  className={ws[key]===bits ? "ps5-frosted-pill-primary" : "ps5-frosted-pill"}
+                  onClick={()=>mutateWs(p=>({...p,[key]:bits}))}>{bits}-bit</button>)}
+              </div>
+            })}
           </div>
         )}
 
@@ -771,12 +806,12 @@ export function GameSirCurvesExtension({
         {spec.dzStep === 0.1 && (
           <div style={{ padding: "10px 12px", borderRadius: 12, background: "rgba(5, 10, 22, 0.68)", border: "1px solid rgba(255,255,255,0.08)", display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, fontWeight: 600, color: "#E2ECFA" }}>
-              <span>16-Bit 0.1% Fine Deadzone</span>
+              <span>Stick deadzone</span>
               <span style={{ color: "#FCA5A5" }}>L {ws.dzPrecise.lsStart.toFixed(1)}% · R {ws.dzPrecise.rsStart.toFixed(1)}%</span>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               <input
-                type="range"
+                type="range" style={{minWidth:0,width:"100%"}}
                 min={0}
                 max={20}
                 step={0.1}
@@ -788,7 +823,7 @@ export function GameSirCurvesExtension({
                 }}
               />
               <input
-                type="range"
+                type="range" style={{minWidth:0,width:"100%"}}
                 min={0}
                 max={20}
                 step={0.1}
@@ -831,8 +866,17 @@ export function GameSirCurvesExtension({
       </div>
 
       {note && <div style={{ fontSize: 11.5, color: "#6EE7B7" }}>{note}</div>}
-    </div>
-  );
+    </div></div>;
+return <><Scene tid="gamesir-curves-extension" info={spec.shortName+'　 /　 Profile '+ws.activeBank} title={spec.stickResolutionMode==='none'?'Polling rate':'Resolution'} more={openDeep} extra="All hardware settings"
+stage={<Still slot={slot}/>} caption={<><span>{activeHz.toLocaleString('en-US')} Hz</span>{spec.stickResolutionMode==='shared'&&<span>{(2**depth).toLocaleString('en-US')} levels per axis</span>}</>}>
+<Pick title="Stick movement" items={["Circular","Raw"]} value={activeBank.right_stick.square?"Raw":"Circular"} choose={v=>{const square=v==="Raw"?1:0;updateBank(b=>({...b,left_stick:{...b.left_stick,square},right_stick:{...b.right_stick,square}}));onUpdateConfig(p=>({...p,gate:square?"Square":"Circular",rawBypass:Boolean(square)}))}}/>
+<Pick title="Polling rate" items={spec.pollRates.map(n=>({id:n,label:n+' Hz'}))} value={activeHz} choose={n=>{const hz=Number(n);updateBank(b=>({...b,fun:{...b.fun,report_rate:hzToReportRateCode(hz)}}));onUpdateConfig(p=>({...p,pcMode:{...p.pcMode,pollingHz:Math.min(hz,1000) as 250|500|750|1000}}))}}/>
+{spec.stickResolutionMode==='shared'&&<><Track id="g7-depth" name="Both sticks" unit=" bit" min={8} max={12} value={depth} set={setBits}/>
+<Turn title="Limit PC Mode to this depth" on={studioConfig.pcMode.g7OutputBits===depth} toggle={()=>onUpdateConfig(p=>({...p,pcMode:{...p.pcMode,g7OutputBits:p.pcMode.g7OutputBits===depth?undefined:depth}}))}/></>}
+{spec.stickResolutionMode==='independent'&&['Left','Right'].map(side=><Track key={side} name={side+' stick'} min={10} max={12} unit=" bit" value={(side==='Left'?ws.stickResolutionLeft:ws.stickResolutionRight)} set={v=>mutateWs(p=>({...p,['stickResolution'+side]:v}))}/>)}
+{spec.dzStep===.1&&(['lsStart','rsStart'] as const).map((k,i)=><Track key={k} name={(i?'Right':'Left')+' hardware deadzone'} min={0} max={20} step={.1} value={ws.dzPrecise[k]} set={n=>changeFine(k,n)}/>)}
+{spec.stickResolutionMode==='shared'&&<div className="vNote">Requested depth only. Actual output depends on firmware.</div>}
+</Scene></>;
 }
 
 // ---------------------------------------------------------------------------

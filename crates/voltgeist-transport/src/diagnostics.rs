@@ -38,6 +38,8 @@ impl Default for CalibrationStatus {
 pub struct TesterMetricsReport {
     pub slot_index: u8,
     pub sample_count: u32,
+    pub left_outer_samples: u32,
+    pub right_outer_samples: u32,
     pub left_circularity_error_pct: f32,
     pub right_circularity_error_pct: f32,
     pub left_center_deviation_pct: (f32, f32),
@@ -114,7 +116,7 @@ pub struct TesterDiagnosticsEngine {
 impl TesterDiagnosticsEngine {
     pub fn new() -> Self {
         Self {
-            last_hz: 1000,
+            last_hz: 0,
             calibration: CalibrationStatus::default(),
             ..Self::default()
         }
@@ -152,10 +154,6 @@ impl TesterDiagnosticsEngine {
                 125
             };
             self.last_hz = hz;
-        } else {
-            // Default hardware cadence when polling preview without live delta
-            self.buckets[3] += 1;
-            self.last_hz = 1000;
         }
 
         self.report(snap.slot_index)
@@ -173,7 +171,7 @@ impl TesterDiagnosticsEngine {
         self.left = StickStats::default();
         self.right = StickStats::default();
         self.calibration.last_action = format!(
-            "Hall stick centers zeroed (L {:?}, R {:?})",
+            "Recorded stick centers (L {:?}, R {:?})",
             self.calibration.stick_center_offset_l, self.calibration.stick_center_offset_r
         );
         self.report(snap.slot_index)
@@ -181,14 +179,14 @@ impl TesterDiagnosticsEngine {
 
     pub fn calibrate_triggers(&mut self, snap: &XInputSnapshot) -> TesterMetricsReport {
         self.calibration.left_trigger_min_max = (
-            self.observed_lt_min.unwrap_or(0.0),
-            self.observed_lt_max.unwrap_or(1.0).max(1.0),
+            self.observed_lt_min.unwrap_or(snap.left_trigger),
+            self.observed_lt_max.unwrap_or(snap.left_trigger),
         );
         self.calibration.right_trigger_min_max = (
-            self.observed_rt_min.unwrap_or(0.0),
-            self.observed_rt_max.unwrap_or(1.0).max(1.0),
+            self.observed_rt_min.unwrap_or(snap.right_trigger),
+            self.observed_rt_max.unwrap_or(snap.right_trigger),
         );
-        self.calibration.last_action = "LT/RT full-stroke Hall endpoints locked".into();
+        self.calibration.last_action = "Recorded LT and RT ranges for this tester session".into();
         self.report(snap.slot_index)
     }
 
@@ -215,8 +213,6 @@ impl TesterDiagnosticsEngine {
                 let count = self.buckets[i];
                 let pct = if total > 0 {
                     ((f64::from(count) / f64::from(total)) * 100.0).round() as u8
-                } else if i == 3 {
-                    100
                 } else {
                     0
                 };
@@ -247,6 +243,8 @@ impl TesterDiagnosticsEngine {
         TesterMetricsReport {
             slot_index,
             sample_count: self.sample_count,
+            left_outer_samples: self.left.outer_samples,
+            right_outer_samples: self.right.outer_samples,
             left_circularity_error_pct: l_err,
             right_circularity_error_pct: r_err,
             left_center_deviation_pct: l_dev,
@@ -318,8 +316,13 @@ mod tests {
         let c1 = eng.calibrate_sticks(&s);
         assert_eq!(c1.calibration.stick_center_offset_l, (0.012, -0.008));
 
-        let c2 = eng.calibrate_triggers(&s);
-        assert_eq!(c2.calibration.right_trigger_min_max.1, 1.0);
+        let mut sample = s.clone();
+        sample.right_trigger = 0.18;
+        eng.record_sample(&sample, None);
+        sample.right_trigger = 0.79;
+        eng.record_sample(&sample, None);
+        let c2 = eng.calibrate_triggers(&sample);
+        assert_eq!(c2.calibration.right_trigger_min_max, (0.18, 0.79));
 
         let c3 = eng.zero_gyro(1);
         assert!(c3.calibration.gyro_zeroed);

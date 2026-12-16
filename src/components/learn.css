@@ -1,0 +1,30 @@
+.lesson,.memberDates,.evidence{color:#ecf4ff;font:16px/1.5 "Segoe UI",sans-serif}
+.lesson{margin:auto;width:min(880px,90vw);max-height:88vh;overflow:auto;padding:clamp(20px,3vw,48px);border:1px solid #ffffff22;border-radius:12px;background:radial-gradient(ellipse at 100% 0,#25436a,transparent 68%),#0c1524;box-shadow:0 26px 110px #0008}
+.lesson::backdrop{background:#020815bf}
+.lesson header,.lessonRow,.memberDates>div,.memberDates strong{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.lesson header,.memberDates>div{justify-content:space-between}
+.memberDates img{width:34px;height:34px;object-fit:contain}
+.memberDates>div{border-block-end:1px solid #ffffff23;padding-block:10px}
+.memberDates{margin:14px 0 22px;font-size:14px}
+.lesson h2{font-size:clamp(24px,2.6vw,38px);font-weight:350;margin:0}
+.lesson p,.evidence p{color:#c2d2e8;max-width:66ch;line-height:1.55}
+.lesson :is(button,select,input),.evidence :is(button,select){font:inherit;border:1px solid #ffffff26;background:#132135;color:inherit;border-radius:5px;min-height:42px;max-width:100%;padding:8px 14px}
+.lesson input[type=range]{width:100%;accent-color:#8fe4ff}
+.lesson button,.evidence button{cursor:pointer}
+.lesson button:is(:hover,:focus-visible,[aria-pressed=true]),.evidence button:hover{background:#e8f4ff;color:#0b1525}
+.lesson button:disabled{opacity:.55;cursor:default}
+.lessonRow{margin-block:18px}
+.lesson footer{border-block-start:1px solid #ffffff30;padding-top:18px}
+.goalList,.lessonSplit{display:grid;grid-template-columns:1fr 1fr;gap:0 26px}
+.lessonSplit{align-items:center}
+.goalList button{display:flex;align-items:center;justify-content:space-between;text-align:start;border:0;border-bottom:1px solid #ffffff20;border-radius:0;background:transparent;min-height:66px;padding:12px}
+.lessonSplit svg{width:100%;max-width:330px;aspect-ratio:1;direction:ltr;cursor:crosshair}
+.lesson progress{width:85%;margin-inline-end:3%;accent-color:#62dafe}
+.lesson label{display:block;margin:12px 0}
+.lessonArt{width:min(360px,100%);aspect-ratio:2;display:block;background:black;margin:16px auto}
+.lamp{margin:44px auto;width:68%;height:36px;border-radius:6px;filter:drop-shadow(0 0 22px #ffffff36)}
+.evidence{padding:18px 0;border-block:1px solid #ffffff28;margin:16px 0}
+.evidence select{width:100%;margin:10px 0}
+.evidence summary{cursor:pointer;padding:12px 0}
+.evidence pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;font-size:14px;background:#07101b;padding:18px}
+@media(max-width:700px){.lessonSplit,.goalList{grid-template-columns:1fr}}

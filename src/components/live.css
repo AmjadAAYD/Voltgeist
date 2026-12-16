@@ -1,0 +1,83 @@
+.vgSurface{position:relative;width:100%;height:clamp(230px,43vh,640px);isolation:isolate;min-width:0}
+.vgSurface iframe,.vgFallback{position:absolute;inset:0;width:100%;height:100%;border:0;transition:opacity .2s}
+.vgFallback{display:grid;place-items:center}
+.vgFallback img{max-height:100%;max-width:100%;object-fit:contain}
+.vgViews{position:absolute;right:0;top:0;display:flex;gap:10px;z-index:5}
+.vgViews :is(select,button){font:500 13px system-ui!important;background:#10141bba!important;color:white!important;border:1px solid #ffffff30!important;padding:7px 11px!important;border-radius:6px!important;cursor:pointer;min-width:0}
+.vgViews option{background:#171920}
+.vgSurface[data-light="White"]{background:radial-gradient(ellipse,#fff,#eef4ff66 52%,transparent 72%)}
+.vgSurface[data-light="Shadow Light"]{background:radial-gradient(ellipse,#53627780,#090a10aa 48%,transparent 71%)}
+.vgSurface[data-light="Warm Sun"]{background:radial-gradient(ellipse,#ffca8180,transparent 70%)}
+.vgMap{height:100%}.vgMap .vgViews{top:0;right:4%}.vgMap .vgViews button{font-size:11px!important;padding:3px 6px!important}
+.studioDesk .studioTabs{gap:0}.studioDesk .studioTabs button{flex:1 0 auto;min-height:44px}
+.studioDesk .studioTabs button:after{left:15%!important;right:15%!important;width:auto!important}
+.vMedia:has(.vgSurface){height:auto!important;min-width:0}
+.vMedia:has(.vgSurface):after{display:none}
+.vgDashboard>.vgSurface{height:100%;width:100%}
+
+.vg-pedestal>.vgSurface{flex:1;min-height:0;max-height:53vh;z-index:2}
+.vg-pedestal>.vgSurface .vgFallback{display:flex;align-items:center;justify-content:center}
+.vgSurface iframe{background:transparent}
+.vgFallback>div{max-height:100%}
+.vgDashboard:not(:hover):not(:focus-within) .vgViews{opacity:0}
+.vgDashboard .vgViews{transition:opacity .2s}
+
+/* The host reserves the preview space. Keep the canvas and toolbar inside it. */
+.vgSurface{overflow:hidden;max-height:100%;min-height:0;contain:paint}
+.vgSurface:not(.vgMap,.vgDashboard *) iframe{top:38px;height:calc(100% - 40px)}
+.vgSurface .vgViews{gap:6px;top:2px;right:3px}
+.vgSurface .vgViews :is(select,button){padding:5px 10px!important;font-size:12px!important}
+.studioDesk .mapping .vOverlay{grid-template-rows:minmax(0,1fr);width:min(100%,55vh)}
+.studioDesk .mapping .vOverlay>.vgSurface,.hz-surface>.vgSurface,.vgSurface.vgSplit:only-child{height:100%}
+.studioDesk .vPulse .vgSurface{height:32vh}
+.studioDesk .vScene .vPulse .vgFallback img.vPad{width:100%!important;height:31vh!important;max-height:31vh!important;object-fit:contain}
+.studioDesk .vScene .vPulse .vWaves{height:4vh;margin:0 auto}
+.studioDesk .vScene[data-testid=vibration-workbench] .vRow{min-height:0;height:4.5vh}
+.vgSurface.vgSplit{display:grid;grid-template-columns:38% 62%;align-items:center}
+.vgSplit .vgFallback{position:relative;min-width:0}
+.vgSplit iframe,.vgSplit .vgWait{left:38%;width:62%}
+.vStage .vMedia>.vgSurface.vgSplit{height:37vh}
+.vgWait{position:absolute;inset:0;display:grid;place-items:center;color:#cbd8e5}
+.studioDesk .vRow select,.vgViews select{color-scheme:dark;cursor:pointer}
+.studioDesk .vRow select option{color:#eef5ff;background:#172030}
+@supports (appearance:base-select){
+ .studioDesk .vRow select,.studioDesk .vRow select::picker(select),.vgViews select,.vgViews select::picker(select){appearance:base-select}
+ .studioDesk .vRow select::picker(select),.vgViews select::picker(select){background:#121923;color:white;border:1px solid #ffffff26;border-radius:12px;padding:5px;box-shadow:0 12px 32px #0006;min-width:175px;margin-block:5px}
+ .studioDesk .vRow select option,.vgViews select option{padding:9px 13px;border-radius:7px;background:transparent;font:500 14px system-ui}
+ .studioDesk .vRow select option:is(:checked,:hover),.vgViews select option:is(:checked,:hover){background:#33455d}
+}
+.vgQuickStack,.vgQuickHeading{position:relative;display:flex;flex-direction:column;align-items:flex-end}
+.vgQuickHeading{pointer-events:auto}
+.vgQuickSlide{display:grid;grid-template-rows:0fr;transition:grid-template-rows .23s cubic-bezier(.22,.75,.24,1),opacity .2s;opacity:0}
+.vgQuickSlide>div>.vg-ps5-cc-panel{margin-top:10px}
+.vgQuickStack[data-expanded=true] .vgQuickSlide{grid-template-rows:1fr;opacity:1}
+.vgQuickHeading .vgDashboard{position:absolute;right:0;bottom:calc(100% + 12px);width:min(396px,32vw);height:min(18vh,190px);padding:5px 0;box-sizing:border-box;isolation:isolate;z-index:1;transition:opacity .18s;pointer-events:auto}
+.vgQuickHeading .vgDashboard img{display:block;height:100%;width:100%;object-fit:contain;object-position:center;transform:none!important;animation:none!important;box-sizing:border-box}
+.vgQuickStack[data-expanded=true] .vgDashboard{opacity:0;pointer-events:none}
+.vgProfileEditor{display:grid;grid-template-columns:32% minmax(0,1fr);gap:6vw;padding:2vh 2vw;align-items:start}
+.vgProfileEditor h2{font:350 clamp(22px,2vw,38px) system-ui;margin:0 0 1.6vh}
+.vgProfileEditor label,.vgProfileEditor small,.vgProfileEditor p{display:block;font:400 14px/1.45 system-ui;color:#bdcad7;margin:5px 0}
+.vgProfileEditor label{margin-top:2vh}
+.vgProfileEditor :is(input,select){display:block;color-scheme:dark;background:#111721;color:white;padding:11px;width:100%;border:1px solid #ffffff35;border-radius:7px;margin-top:6px}
+.vgProfileEditor button{display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;padding:1vh 10px;border:0;border-bottom:1px solid #ffffff24;background:none;color:white;text-align:left;cursor:pointer}
+.vgProfileEditor button:hover{background:#ffffff10}
+.vgProfileEditor button>small{margin-left:auto}
+.vgProfileEditor>div:first-child button{margin:16px 0;background:#f3f7fc;color:#12161f;border-radius:6px;padding:13px}
+@media(prefers-reduced-motion:reduce){.vgQuickSlide,.vgQuickHeading .vgDashboard{transition:none}}
+.vgQuickHeading .vgDashboard .vgFallback{display:flex;align-items:center;justify-content:center;min-height:0;min-width:0}
+.vgQuickHeading .vgDashboard .vgFallback img{display:block;object-fit:contain;width:100%;height:100%;max-height:100%;min-height:0;min-width:0;box-sizing:border-box;padding:3px;filter:none}
+
+.deviceTune,.deviceTune details>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end}
+.deviceTune details{grid-column:1/-1;border-top:1px solid #ffffff24;padding:10px 0}
+.deviceTune summary{cursor:pointer;font-weight:550}
+.deviceTune details>div{padding-top:14px}
+.deviceTune label{display:grid;gap:6px;color:#d6e1ee;font-size:14px}
+.deviceTune label:has([type=checkbox]){display:flex;align-items:center}
+.deviceTune select,.deviceTune input:not([type=checkbox]){width:100%;min-height:34px;background:#111927;color:white;border:1px solid #ffffff30;border-radius:6px;padding:5px;color-scheme:dark}
+.hudModelPreview .vgSurface{height:clamp(230px,32vh,380px)}
+.vgSurface .vgMouseHint{position:absolute;inset:auto 0 3px;pointer-events:none;text-align:center;color:#ebf3ff;font:400 12px/18px system-ui;text-shadow:0 1px 4px #000,0 1px 2px #000}
+.vgSurface:not(.vgMap,.vgDashboard *):has(.vgMouseHint) iframe{top:38px;height:calc(100% - 64px)}
+.vgSurface:not(.vgMap,.vgDashboard *):has(.vgMouseHint):has(.vgViews:empty) iframe{top:0;height:calc(100% - 26px)}
+.vgSplit .vgMouseHint{left:38%}
+@media(pointer:coarse){.vgSurface .vgMouseHint{display:none}}
+

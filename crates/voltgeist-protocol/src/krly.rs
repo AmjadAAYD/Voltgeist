@@ -769,10 +769,10 @@ pub fn studio_payload_to_krly_profile(
     let rs_r = clamp_range(payload.right_stick.inner_deadzone, payload.right_stick.outer_full);
 
     let scale_motor = |pct: u8| -> u8 {
-        if eco_mode {
+        if eco_mode || payload.master_intensity_pct == 0 {
             0
         } else {
-            ((u16::from(pct.min(100)) * u16::from(payload.master_intensity_pct.min(100))) / 100) as u8
+            pct.min(100)
         }
     };
 

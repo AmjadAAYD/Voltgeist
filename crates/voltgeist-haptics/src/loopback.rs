@@ -139,11 +139,16 @@ mod win_wasapi {
                     return Err(format!("IMMDeviceEnumerator creation failed (0x{hr:08x})"));
                 }
 
-                // IMMDeviceEnumerator::GetDefaultAudioEndpoint is vtable index 4
+                // IMMDeviceEnumerator::GetDefaultAudioEndpoint is vtable index 4.
+                // Try eMultimedia (1) first (headsets, DACs, music/game default), then fall back to eConsole (0).
                 let get_default: extern "system" fn(*mut c_void, u32, u32, *mut *mut c_void) -> i32 =
                     core::mem::transmute(vtable_fn(enumerator, 4));
                 let mut device: *mut c_void = core::ptr::null_mut();
-                let hr = get_default(enumerator, 0, 0, &mut device);
+                let mut hr = get_default(enumerator, 0, 1, &mut device);
+                if hr < 0 || device.is_null() {
+                    device = core::ptr::null_mut();
+                    hr = get_default(enumerator, 0, 0, &mut device);
+                }
                 if hr < 0 || device.is_null() {
                     com_release(enumerator);
                     if com_inited {
@@ -447,6 +452,7 @@ pub struct WasapiHapticsRuntime {
     running: Arc<AtomicBool>,
     wasapi_active: Arc<AtomicBool>,
     trigger_rumble_owner: Arc<AtomicBool>,
+    rgb_metering_only: bool,
     frames_captured: Arc<AtomicU64>,
     sample_rate_hz: Arc<AtomicU64>,
     shared_config: Arc<Mutex<(HapticsConfig, bool, u8)>>,
@@ -467,6 +473,7 @@ impl WasapiHapticsRuntime {
             running: Arc::new(AtomicBool::new(false)),
             wasapi_active: Arc::new(AtomicBool::new(false)),
             trigger_rumble_owner: Arc::new(AtomicBool::new(false)),
+            rgb_metering_only: false,
             frames_captured: Arc::new(AtomicU64::new(0)),
             sample_rate_hz: Arc::new(AtomicU64::new(48_000)),
             shared_config: Arc::new(Mutex::new((HapticsConfig::default(), false, 1))),
@@ -498,7 +505,38 @@ impl WasapiHapticsRuntime {
         cfg: HapticsConfig,
         eco_mode: bool,
     ) -> WasapiLoopbackStatus {
+        self.rgb_metering_only = false;
+        self.start_internal(slot_index, cfg, eco_mode)
+    }
+
+    /// Starts lightweight WASAPI audio metering for Audio-Reactive RGB without driving motors.
+    /// Does nothing if Universal Haptics is already running.
+    pub fn ensure_audio_metering(&mut self) {
+        if self.running.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut cfg = HapticsConfig::default();
+        cfg.universal_haptics = false;
+        self.rgb_metering_only = true;
+        let _ = self.start_internal(1, cfg, false);
+    }
+
+    /// Stops WASAPI capture only if it was started solely for Audio-Reactive RGB metering.
+    pub fn stop_audio_metering_if_owned(&mut self) {
+        if self.rgb_metering_only {
+            let _ = self.stop();
+        }
+    }
+
+    fn start_internal(
+        &mut self,
+        slot_index: u8,
+        cfg: HapticsConfig,
+        eco_mode: bool,
+    ) -> WasapiLoopbackStatus {
+        let keep_metering_flag = self.rgb_metering_only;
         self.stop();
+        self.rgb_metering_only = keep_metering_flag;
         if let Ok(mut guard) = self.shared_config.lock() {
             *guard = (cfg, eco_mode, slot_index.clamp(1, 4));
         }
@@ -535,6 +573,7 @@ impl WasapiHapticsRuntime {
             let mut neural = NeuralHapticsEngine::new();
             let mut last_tick = Instant::now();
             let mut active_slot = 1u8;
+            let mut was_driving_motors = false;
 
             while !stop_flag.load(Ordering::Relaxed) {
                 let now = Instant::now();
@@ -583,10 +622,16 @@ impl WasapiHapticsRuntime {
 
                 // When WebView2 Gamepad API trigger-rumble owns the 4-motor path, do NOT send
                 // 2-motor XInput frames that would zero out independent LT/RT trigger motors.
+                // Also only send a single stop frame when transitioning from driving -> idle so
+                // native in-game vibration is never canceled while audio is quiet or metering-only.
                 if !trigger_rumble_owner.load(Ordering::Relaxed) {
-                    if !eco && cfg.universal_haptics && (analysis.left_grip_out > 0 || analysis.right_grip_out > 0 || analysis.left_trig_out > 0 || analysis.right_trig_out > 0) {
-                        // Blend trigger sensation cleanly into XInput so M+Back hardware trigger sync
-                        // and grips feel full, crisp, and punchy over 2.4 GHz / USB.
+                    if !eco
+                        && cfg.universal_haptics
+                        && (analysis.left_grip_out > 0
+                            || analysis.right_grip_out > 0
+                            || analysis.left_trig_out > 0
+                            || analysis.right_trig_out > 0)
+                    {
                         let x_left = analysis
                             .left_grip_out
                             .max((f32::from(analysis.left_trig_out) * 0.65).round() as u8);
@@ -597,10 +642,14 @@ impl WasapiHapticsRuntime {
                         if set_xinput_rumble_continuous(slot, x_left, x_right).is_err() {
                             let _ = set_gamesir_rumble_continuous_hid(x_left, x_right);
                         }
-                    } else {
+                        was_driving_motors = true;
+                    } else if was_driving_motors {
                         let _ = set_xinput_rumble_continuous(slot, 0, 0);
                         let _ = set_gamesir_rumble_continuous_hid(0, 0);
+                        was_driving_motors = false;
                     }
+                } else {
+                    was_driving_motors = false;
                 }
 
                 if let Ok(mut lt) = last_telemetry.lock() {
@@ -614,7 +663,9 @@ impl WasapiHapticsRuntime {
 
                 thread::sleep(Duration::from_millis(20));
             }
-            let _ = set_xinput_rumble_continuous(active_slot, 0, 0);
+            if was_driving_motors {
+                let _ = set_xinput_rumble_continuous(active_slot, 0, 0);
+            }
             close_gamesir_rumble_stream_hid();
             wasapi_active.store(false, Ordering::SeqCst);
             running.store(false, Ordering::SeqCst);
@@ -625,6 +676,7 @@ impl WasapiHapticsRuntime {
     }
 
     pub fn stop(&mut self) -> WasapiLoopbackStatus {
+        self.rgb_metering_only = false;
         self.stop_flag.store(true, Ordering::SeqCst);
         if let Some(h) = self.handle.take() {
             let _ = h.join();

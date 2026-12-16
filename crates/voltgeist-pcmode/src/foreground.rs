@@ -207,6 +207,20 @@ const IGNORED_NON_GAME_PROCESSES: &[&str] = &[
     "unins000",
     "setup",
     "installer",
+    "robloxcrashhandler",
+    "robloxplayerlauncher",
+    "robloxplayerinstaller",
+    "robloxstudiobeta",
+    "robloxstudiolauncherbeta",
+    "gameinputrawinputproxy",
+    "gameinputredistservice",
+    "gameinputsvc",
+    "vesktop",
+    "equibop",
+    "armcord",
+    "codex",
+    "chatgpt",
+    "claude",
     "dllhost",
     "sihost",
     "ctfmon",
@@ -713,6 +727,110 @@ fn query_foreground_window_full() -> (String, String, String) {
     }
 }
 
+/// Decides whether a top-level window represents a real interactive application window
+/// (excluding hidden/0x0 background helpers, tool windows, and DWM-cloaked suspended apps).
+pub fn should_accept_app_window(
+    visible: bool,
+    ex_style: isize,
+    width: i32,
+    height: i32,
+    iconic: bool,
+    title_len: i32,
+    cloaked: bool,
+) -> bool {
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    if !visible || (ex_style & WS_EX_TOOLWINDOW) != 0 {
+        return false;
+    }
+    if iconic {
+        return title_len > 0;
+    }
+    !cloaked && width >= 160 && height >= 100
+}
+
+#[cfg(target_os = "windows")]
+fn collect_visible_app_window_pids() -> HashSet<u32> {
+    use core::ffi::c_void;
+
+    const GWL_EXSTYLE: i32 = -20;
+    const DWMWA_CLOAKED: u32 = 14;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            lp_enum_func: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+        fn IsWindowVisible(h_wnd: *mut c_void) -> i32;
+        fn IsIconic(h_wnd: *mut c_void) -> i32;
+        fn GetWindowTextLengthW(h_wnd: *mut c_void) -> i32;
+        fn GetWindowRect(h_wnd: *mut c_void, lp_rect: *mut Rect) -> i32;
+        fn GetWindowLongPtrW(h_wnd: *mut c_void, n_index: i32) -> isize;
+        fn GetWindowThreadProcessId(h_wnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+    }
+
+    #[link(name = "dwmapi")]
+    extern "system" {
+        fn DwmGetWindowAttribute(
+            hwnd: *mut c_void,
+            dw_attribute: u32,
+            pv_attribute: *mut c_void,
+            cb_attribute: u32,
+        ) -> i32;
+    }
+
+    unsafe extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let visible = IsWindowVisible(hwnd) != 0;
+        if !visible {
+            return 1;
+        }
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let iconic = IsIconic(hwnd) != 0;
+        let title_len = GetWindowTextLengthW(hwnd);
+        let mut rect = Rect::default();
+        let _ = GetWindowRect(hwnd, &mut rect);
+        let width = rect.right - rect.left;
+        let height = rect.bottom - rect.top;
+        let mut cloaked_val: u32 = 0;
+        let cloaked = if !iconic {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&mut cloaked_val as *mut u32).cast::<c_void>(),
+                core::mem::size_of::<u32>() as u32,
+            ) == 0
+                && cloaked_val != 0
+        } else {
+            false
+        };
+
+        if should_accept_app_window(visible, ex_style, width, height, iconic, title_len, cloaked) {
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid > 4 {
+                let set = &mut *(lparam as *mut HashSet<u32>);
+                set.insert(pid);
+            }
+        }
+        1
+    }
+
+    let mut pids = HashSet::new();
+    unsafe {
+        let _ = EnumWindows(enum_cb, (&mut pids as *mut HashSet<u32>) as isize);
+    }
+    pids
+}
+
 #[cfg(target_os = "windows")]
 pub fn query_running_processes() -> Vec<(String, String)> {
     use core::ffi::c_void;
@@ -750,6 +868,10 @@ pub fn query_running_processes() -> Vec<(String, String)> {
         fn CloseHandle(h_object: *mut c_void) -> i32;
     }
 
+    // Only consider processes that actually own a live visible/minimized top-level window.
+    // This eliminates ghost/headless background processes (such as lingering RobloxPlayerBeta.exe
+    // with no window after closing Roblox) from falsely triggering Currently Playing & Discord RPC.
+    let visible_pids = collect_visible_app_window_pids();
     let mut out = Vec::new();
     unsafe {
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -772,6 +894,12 @@ pub fn query_running_processes() -> Vec<(String, String)> {
 
         if Process32FirstW(snap, &mut entry) != 0 {
             loop {
+                if !visible_pids.contains(&entry.th32_process_id) {
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                    continue;
+                }
                 let nul = entry
                     .sz_exe_file
                     .iter()
@@ -857,6 +985,13 @@ pub fn query_running_processes() -> Vec<(String, String)> {
             continue;
         }
         let dir = entry.path();
+        if let Ok(stat) = std::fs::read_to_string(dir.join("stat")) {
+            if let Some(after_comm) = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start()) {
+                if matches!(after_comm.as_bytes().first(), Some(b'Z' | b'X' | b'x')) {
+                    continue;
+                }
+            }
+        }
         let comm = std::fs::read_to_string(dir.join("comm"))
             .unwrap_or_default()
             .trim()
@@ -1077,6 +1212,28 @@ pub fn detect_live_catalog800_game(installed_games: &[GameEntry]) -> Option<Famo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn headless_and_cloaked_windows_never_count_as_live_games() {
+        // Hidden or 0x0 background helper (like lingering RobloxPlayerBeta.exe)
+        assert!(!should_accept_app_window(false, 0, 1920, 1080, false, 10, false));
+        assert!(!should_accept_app_window(true, 0, 0, 0, false, 0, false));
+        assert!(!should_accept_app_window(true, 0, 120, 40, false, 6, false));
+        // Tool window or DWM-cloaked UWP suspended app
+        assert!(!should_accept_app_window(true, 0x80, 1280, 720, false, 12, false));
+        assert!(!should_accept_app_window(true, 0, 1280, 720, false, 12, true));
+        // Minimized window without a title
+        assert!(!should_accept_app_window(true, 0, 0, 0, true, 0, false));
+        // Real visible game window (fullscreen/borderless/windowed)
+        assert!(should_accept_app_window(true, 0, 1920, 1080, false, 6, false));
+        assert!(should_accept_app_window(true, 0, 1280, 720, false, 0, false));
+        // Minimized real game window with title (Alt-Tabbed)
+        assert!(should_accept_app_window(true, 0, 0, 0, true, 12, false));
+        // Roblox crash handler & Studio must always be ignored
+        assert!(is_non_game_process("RobloxCrashHandler.exe", ""));
+        assert!(is_non_game_process("RobloxStudioBeta.exe", ""));
+        assert!(is_non_game_process("Vesktop", "/usr/bin/vesktop"));
+    }
 
     #[test]
     fn every_known_exe_maps_to_a_real_catalog800_entry() {

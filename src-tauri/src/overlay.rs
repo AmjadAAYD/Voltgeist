@@ -52,6 +52,8 @@ pub struct OverlayConfig {
     pub tilt_3d_chassis: bool,
     #[serde(default)]
     pub show_rear: bool,
+    #[serde(default)]
+    pub show_stats: bool,
     pub default_position: OverlayPosition,
     pub per_game_positions: HashMap<String, OverlayPosition>,
 }
@@ -66,6 +68,7 @@ impl Default for OverlayConfig {
             scale: 1.0,
             tilt_3d_chassis: true,
             show_rear: false,
+            show_stats: false,
             default_position: OverlayPosition { x: 28, y: 28 },
             per_game_positions: HashMap::new(),
         }
@@ -352,20 +355,10 @@ pub fn build_overlay_live_snapshot(
         });
 
     let preferred_idx = slot.as_ref().map(|s| s.slot_index).unwrap_or(1).clamp(1, 4);
-    let mut input = poll_xinput_slot(preferred_idx);
-    // If preferred XInput slot isn't live (e.g. Bluetooth controller mapped to slot 2/3/4), fall back to any live slot
-    if !input.connected {
-        for candidate in 1..=4u8 {
-            if candidate == preferred_idx {
-                continue;
-            }
-            let probe = poll_xinput_slot(candidate);
-            if probe.connected {
-                input = probe;
-                break;
-            }
-        }
-    }
+    let x01=slot.as_ref().is_some_and(|s|s.model_id==voltgeist_protocol::ControllerModelId::X01);
+    let input = if x01 {
+        voltgeist_transport::x01::snapshot(preferred_idx).unwrap_or_else(||XInputSnapshot::disconnected(preferred_idx))
+    } else {poll_xinput_slot(preferred_idx)};
     let active_game = mgr.cached_active_game();
 
     OverlayLiveSnapshot {
@@ -402,6 +395,7 @@ pub fn apply_overlay_window_state(
     let _ = win.set_size(PhysicalSize::new(phys_w, phys_h));
     let _ = win.set_position(PhysicalPosition::new(target_pos.x, target_pos.y));
     let _ = win.set_always_on_top(true);
+    let _ = win.set_skip_taskbar(true);
     let _ = win.set_ignore_cursor_events(false);
     let _ = win.show();
 

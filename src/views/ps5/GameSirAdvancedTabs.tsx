@@ -1,3 +1,4 @@
+import {LiveSurface,liveLighting} from "../../components/LiveController";
 import { useEffect, useRef, useState } from "react";
 import {
   backend,
@@ -59,6 +60,26 @@ function Cyclone2KeyframeLightingStudio({ slot, ws, mutateWs }: LightingTabProps
   const [animPreviewIdx, setAnimPreviewIdx] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const autoReadRef = useRef("");
+
+  useEffect(() => {
+    if (!slot.connected || slot.eco_mode) return;
+    const key = `${slot.model_id}/${slot.slot_index}`;
+    if (autoReadRef.current === key) return;
+    autoReadRef.current = key;
+    let cancelled = false;
+    void backend
+      .gamesirReadLighting()
+      .then((live) => {
+        if (cancelled) return;
+        mutateWs((p) => ({ ...p, lightProfile: live }));
+        setEditSlot(live.active_animation);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [slot.connected, slot.eco_mode, slot.model_id, slot.slot_index]);
 
   const light = ws.lightProfile;
   const anim: GameSirLightAnimation = light.animations[editSlot] ?? light.animations[0];
@@ -85,6 +106,9 @@ function Cyclone2KeyframeLightingStudio({ slot, ws, mutateWs }: LightingTabProps
   // Wire pos 3 (`home`) = Cyclone 2 Profile LED bars; wire pos 4 (`upper_right`) = Home Ring (swapped on quirk units)
   const profileHex = rgbToHex(ws.swapHomeProfileLed ? displayFrame.upper_right : displayFrame.home);
   const homeHex = rgbToHex(ws.swapHomeProfileLed ? displayFrame.home : displayFrame.upper_right);
+  useEffect(()=>{
+    liveLighting("gamesir_cyclone_2",{mode:"Solid",level:anim.brightness,colors:{left:leftHex,right:rightHex,home:homeHex,profile:profileHex}},slot.slot_index);
+  },[slot.slot_index,leftHex,rightHex,homeHex,profileHex,anim.brightness]);
 
   function updateLight(updater: (prev: GameSirLightProfile) => GameSirLightProfile) {
     mutateWs((p) => ({ ...p, lightProfile: updater(p.lightProfile) }));
@@ -223,7 +247,7 @@ function Cyclone2KeyframeLightingStudio({ slot, ws, mutateWs }: LightingTabProps
             </span>
           </div>
 
-          <div
+<LiveSurface model={slot.model_id} finish={slot.finish_id}>          <div
             style={{
               position: "relative",
               width: "100%",
@@ -336,7 +360,7 @@ function Cyclone2KeyframeLightingStudio({ slot, ws, mutateWs }: LightingTabProps
                 ))}
               </g>
             </svg>
-          </div>
+          </div></LiveSurface>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
             {zones.map((z) => {
@@ -539,8 +563,27 @@ function G7Pro8kHomeRingStudio({ slot, ws, mutateWs }: LightingTabProps) {
   const [selectedQuad, setSelectedQuad] = useState<0 | 1 | 2 | 3>(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const autoReadRef = useRef("");
   const ring = ws.homeRing;
   const curQuad = ring.quadrants[selectedQuad];
+
+  useEffect(() => {
+    if (!slot.connected || slot.eco_mode) return;
+    const key = `${slot.model_id}/${slot.slot_index}`;
+    if (autoReadRef.current === key) return;
+    autoReadRef.current = key;
+    let cancelled = false;
+    void backend
+      .gamesirReadHomeRing()
+      .then((live) => {
+        if (cancelled) return;
+        mutateWs((p) => ({ ...p, homeRing: live }));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [slot.connected, slot.eco_mode, slot.model_id, slot.slot_index]);
 
   function updateRing(updater: (prev: GameSirHomeRingConfig) => GameSirHomeRingConfig) {
     mutateWs((p) => ({ ...p, homeRing: updater(p.homeRing) }));
@@ -584,6 +627,13 @@ function G7Pro8kHomeRingStudio({ slot, ws, mutateWs }: LightingTabProps) {
   }
 
   const qHex = ring.quadrants.map((q) => (ring.mode === 0 ? "#1E293B" : hslToHex(q.hue, q.sat, 54)));
+  useEffect(()=>{
+    liveLighting("gamesir_g7_pro_8k",{
+      level:ring.brightness,mode:ring.mode===0?"Off":ring.mode===3?"Rainbow":ring.mode===4?"Colorful":"Solid",
+      colors:Object.fromEntries(qHex.map((v,i)=>["q"+i,v])),
+      dockMode:ring.dock_led_mode,dockLevel:ring.dock_led_brightness,
+    },slot.slot_index);
+  },[slot.slot_index,ring]);
   const ringAlpha = ring.mode === 0 ? 0.15 : Math.max(0.15, ring.brightness / 100);
   const quadNames = ["Q1 · Top-Right", "Q2 · Bottom-Right", "Q3 · Bottom-Left", "Q4 · Top-Left"] as const;
 
@@ -611,7 +661,7 @@ function G7Pro8kHomeRingStudio({ slot, ws, mutateWs }: LightingTabProps) {
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
         {/* Left: G7 Pro 8K Photo with REAL 4-Quadrant Home Ring Glow + Zoomed Interactive Ring */}
         <div className="hz-card" style={{ padding: 18, display: "flex", flexDirection: "column", alignItems: "center", gap: 14 }}>
-          <div style={{ position: "relative", width: "100%", maxWidth: 380, aspectRatio: "4 / 3" }}>
+<LiveSurface model={slot.model_id} finish={slot.finish_id}>          <div style={{ position: "relative", width: "100%", maxWidth: 380, aspectRatio: "4 / 3" }}>
             <img src={slot.image_path} alt={slot.display_name} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
             <svg viewBox="0 0 400 300" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}>
               <defs>
@@ -623,15 +673,15 @@ function G7Pro8kHomeRingStudio({ slot, ws, mutateWs }: LightingTabProps) {
                   </feMerge>
                 </filter>
               </defs>
-              {/* Exact 4-quadrant ring around G7 Pro 8K Home button (cx=200, cy=58, r=14) */}
-              <g opacity={ringAlpha} filter="url(#g78k-ring-glow)">
+              {/* Home ring on the 400 × 300 front artwork */}
+              <g transform="translate(200 64.6) scale(.88 .74) translate(-200 -58)" opacity={ringAlpha} filter="url(#g78k-ring-glow)">
                 <path d="M 200 44 A 14 14 0 0 1 214 58" fill="none" stroke={qHex[0]} strokeWidth={4} />
                 <path d="M 214 58 A 14 14 0 0 1 200 72" fill="none" stroke={qHex[1]} strokeWidth={4} />
                 <path d="M 200 72 A 14 14 0 0 1 186 58" fill="none" stroke={qHex[2]} strokeWidth={4} />
                 <path d="M 186 58 A 14 14 0 0 1 200 44" fill="none" stroke={qHex[3]} strokeWidth={4} />
               </g>
             </svg>
-          </div>
+          </div></LiveSurface>
 
           {/* Enlarged Interactive 4-Quadrant Picker Ring */}
           <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
@@ -1174,7 +1224,7 @@ export function GameSirMotionAudioTab({
           )}
 
           <div style={{ padding: 10, borderRadius: 10, background: "rgba(5,10,22,0.75)", fontSize: 11.5, color: "#93C5FD" }}>
-            Live 0x12 IMU Telemetry: Gyro ({liveHidState?.gyro_x ?? 0}, {liveHidState?.gyro_y ?? 0}, {liveHidState?.gyro_z ?? 0}) · Accel ({liveHidState?.accel_x ?? 0}, {liveHidState?.accel_y ?? 0}, {liveHidState?.accel_z ?? 0})
+            {liveHidState && (liveHidState.l5 || liveHidState.r5) && <strong>{liveHidState.l5?"L5 ":""}{liveHidState.r5?"R5 ":""} · </strong>}Live 0x12 IMU Telemetry: Gyro ({liveHidState?.gyro_x ?? 0}, {liveHidState?.gyro_y ?? 0}, {liveHidState?.gyro_z ?? 0}) · Accel ({liveHidState?.accel_x ?? 0}, {liveHidState?.accel_y ?? 0}, {liveHidState?.accel_z ?? 0})
           </div>
         </div>
 
@@ -1322,7 +1372,6 @@ export function GameSirPrecisionLabTab({
   slot,
   ws,
   mutateWs,
-  liveHidState,
   onApplySmartCurve,
 }: {
   slot: PlayerSlot;
@@ -1350,10 +1399,14 @@ export function GameSirPrecisionLabTab({
 
   useFocusModeLock(drillRunning || calStep === "center" || calStep === "sweep", "Precision Calibration & Aim Lab");
 
-  const lx = liveHidState ? liveHidState.lx : livePad.lx;
-  const ly = liveHidState ? -liveHidState.ly : livePad.ly;
-  const rx = liveHidState ? liveHidState.rx : livePad.rx;
-  const ry = liveHidState ? -liveHidState.ry : livePad.ry;
+  const {lx,ly,rx,ry}=livePad;
+  const [speed,setSpeed]=useState(200),[variance,setVariance]=useState(45),[radius,setRadius]=useState(28),[sensitivity,setSensitivity]=useState(440);
+  const input=useRef({lx,ly,rx,ry,speed,variance,radius,sensitivity}),statsRef=useRef<GameSirAimDrillStats|null>(null);
+  input.current={lx,ly,rx,ry,speed,variance,radius,sensitivity};
+  useEffect(()=>{if(!livePad.connected){setDrillRunning(false);setCalStep("idle")}},[livePad.connected]);
+  useEffect(()=>{if(!drillRunning&&statsRef.current){
+    const lastAimStats=statsRef.current;statsRef.current=null;mutateWs(p=>({...p,lastAimStats}));
+  }},[drillRunning]);
 
   useEffect(() => {
     const updateSectors = (x: number, y: number, arr: Float32Array) => {
@@ -1383,26 +1436,36 @@ export function GameSirPrecisionLabTab({
     const r = calcErr(rightSectorsRef.current);
     setCircMetrics({ leftErr: l.err, rightErr: r.err, leftSamples: l.cnt, rightSamples: r.cnt });
 
-    if (calStep === "center") {
-      centerSamplesRef.current.push({ lx, ly, rx, ry });
-      if (centerSamplesRef.current.length >= 25) {
-        setCalStep("sweep");
-        setCalNote("Center drift captured! Rotate both sticks 360 deg along the outer rim, then click Finish Calibration.");
-      }
-    }
   }, [lx, ly, rx, ry, calStep]);
+  useEffect(()=>{
+    if(calStep!=="center")return;
+    const timer=setInterval(()=>{
+      const {lx,ly,rx,ry}=input.current;
+      centerSamplesRef.current.push({lx,ly,rx,ry});
+      if(centerSamplesRef.current.length>=25){
+        clearInterval(timer);setCalStep("sweep");setCalNote("Rotate both sticks around the outer rim to fill all 36 sectors.");
+      }
+    },25);
+    return ()=>clearInterval(timer);
+  },[calStep]);
 
-  function startCalibration() {
+  async function startCalibration() {
+    if(!livePad.connected||drillRunning||calStep==="center")return;
+    try{await backend.gamesirCalibrationCmd(1)}catch(e){setCalNote(String(e));return}
     playCue("enter");
     leftSectorsRef.current.fill(0);
     rightSectorsRef.current.fill(0);
     centerSamplesRef.current = [];
     setCalStep("center");
     setCalNote("Release both sticks completely so center rest drift can be sampled (25 frames)...");
-    void backend.gamesirCalibrationCmd(1).catch(() => {});
+
   }
 
-  function finishCalibration() {
+  async function finishCalibration() {
+    if(!livePad.connected||Math.min(circMetrics.leftSamples,circMetrics.rightSamples)<36){
+      setCalNote("Complete all 36 sectors on each stick first.");return;
+    }
+    try{await backend.gamesirCalibrationCmd(0)}catch(e){setCalNote(String(e));return}
     const samples = centerSamplesRef.current;
     const avg = (fn: (s: (typeof samples)[0]) => number) =>
       samples.length > 0 ? samples.reduce((a, b) => a + fn(b), 0) / samples.length : 0;
@@ -1413,13 +1476,13 @@ export function GameSirPrecisionLabTab({
       rxOffset: Number(avg((s) => s.rx).toFixed(4)),
       ryOffset: Number(avg((s) => s.ry).toFixed(4)),
       preErrorPct: Number(preErr.toFixed(2)),
-      postErrorPct: Number(Math.max(0.2, preErr * 0.68).toFixed(2)),
+      postErrorPct: null,
       calibratedAt: new Date().toLocaleTimeString(),
     };
     mutateWs((p) => ({ ...p, calibration: rec }));
     setCalStep("done");
-    setCalNote(`Calibration saved (${rec.calibratedAt}): Center L(${rec.lxOffset}, ${rec.lyOffset}) R(${rec.rxOffset}, ${rec.ryOffset}).`);
-    void backend.gamesirCalibrationCmd(0).catch(() => {});
+    setCalNote("Calibration saved. Sweep both sticks again to measure the result.");
+    leftSectorsRef.current.fill(0);rightSectorsRef.current.fill(0);
     playCue("success");
   }
 
@@ -1460,9 +1523,9 @@ export function GameSirPrecisionLabTab({
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
       ctx.fillStyle = "rgba(216, 228, 248, 0.72)";
-      ctx.font = "600 12px system-ui, sans-serif";
+      ctx.font = "500 20px system-ui, sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("Click Start Aim Drill, then track with Right Stick or Mouse", W * 0.5, H * 0.82);
+      ctx.fillText("Track the target with your right stick", W * 0.5, H * 0.82);
       return;
     }
 
@@ -1475,44 +1538,48 @@ export function GameSirPrecisionLabTab({
     let slips = 0;
     let wasOn = false;
     let overshootAcc = 0;
-    const startedAt = performance.now();
+    const startedAt=performance.now();let previous=startedAt;
+    targetRef.current={x:360,y:240,vx:.88,vy:drillMode==="strafe"?0:.47,timer:.75};
+    cursorRef.current={x:360,y:240};
 
     const tick = () => {
       const W = canvas.width;
       const H = canvas.height;
       const t = targetRef.current;
-      t.timer++;
-
-      if (drillMode === "tracking") {
-        t.x += t.vx;
-        t.y += t.vy;
-        if (t.x < 24 || t.x > W - 24) t.vx *= -1;
-        if (t.y < 24 || t.y > H - 24) t.vy *= -1;
-      } else if (drillMode === "strafe") {
-        if (t.timer % 45 === 0) t.vx = (Math.random() > 0.5 ? 1 : -1) * (2.6 + Math.random() * 1.4);
-        t.x = Math.max(26, Math.min(W - 26, t.x + t.vx));
-        t.y = H / 2 + Math.sin(t.timer * 0.05) * 24;
-      } else if (drillMode === "flick" && t.timer % 85 === 0) {
-        t.x = 36 + Math.random() * (W - 72);
-        t.y = 32 + Math.random() * (H - 64);
+      const now=performance.now(),dt=Math.max(0,Math.min(.05,(now-previous)/1000));previous=now;
+      const {speed,variance,radius,sensitivity,rx,ry}=input.current;
+      const distance=dt*speed;
+      t.timer-=dt;
+      if(t.timer<=0){
+        t.timer=(drillMode==="flick"?1.3:.78)*(200/speed);
+        if(drillMode==="flick"){
+          t.x=W/2+(Math.random()-.5)*(W-90)*(.35+variance*.0065);
+          t.y=H/2+(Math.random()-.5)*(H-90)*(.35+variance*.0065);
+        }else if(drillMode==="strafe"){t.vx*=-1;t.vy=(Math.random()-.5)*variance/120}
+        else {const angle=Math.atan2(t.vy,t.vx)+(Math.random()-.5)*variance*.026;t.vx=Math.cos(angle);t.vy=Math.sin(angle)}
       }
-
-      const c = cursorRef.current;
+      if(drillMode!=="flick"){
+        t.x+=distance*t.vx;t.y+=distance*t.vy;
+        if(t.x<radius||t.x>W-radius)t.vx*=-1;
+        if(t.y<radius||t.y>H-radius)t.vy*=-1;
+        t.x=Math.max(radius,Math.min(W-radius,t.x));t.y=Math.max(radius,Math.min(H-radius,t.y));
+      }
+      const c=cursorRef.current;
       if (Math.abs(rx) > 0.03 || Math.abs(ry) > 0.03) {
-        c.x = Math.max(10, Math.min(W - 10, c.x + rx * 5.2));
-        c.y = Math.max(10, Math.min(H - 10, c.y - ry * 5.2));
+        c.x = Math.max(10, Math.min(W - 10, c.x + rx * sensitivity * dt));
+        c.y = Math.max(10, Math.min(H - 10, c.y - ry * sensitivity * dt));
       }
 
       const dx = c.x - t.x;
       const dy = c.y - t.y;
       const dist = Math.hypot(dx, dy);
-      const isOn = dist <= 22;
+      const isOn = dist <= radius;
       frames++;
       totalErr += dist;
       overshootAcc += dx * Math.sign(t.vx || 1);
       if (isOn) {
         onTargetFrames++;
-        holdMs += 16.6;
+        holdMs += dt*1000;
         if (holdMs > maxHoldMs) maxHoldMs = holdMs;
       } else {
         if (wasOn) slips++;
@@ -1524,7 +1591,7 @@ export function GameSirPrecisionLabTab({
       ctx.fillStyle = "#060B18";
       ctx.fillRect(0, 0, W, H);
       ctx.beginPath();
-      ctx.arc(t.x, t.y, 20, 0, Math.PI * 2);
+      ctx.arc(t.x,t.y,radius,0,Math.PI*2);
       ctx.fillStyle = isOn ? "rgba(52, 211, 153, 0.34)" : "rgba(239, 68, 68, 0.30)";
       ctx.fill();
       ctx.lineWidth = 2;
@@ -1550,32 +1617,24 @@ export function GameSirPrecisionLabTab({
           overshootBias: Number((overshootAcc / frames).toFixed(1)),
         };
         setDrillStats(snap);
-        mutateWs((p) => ({ ...p, lastAimStats: snap }));
+      statsRef.current=snap;
       }
       raf = requestAnimationFrame(tick);
     };
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [drillRunning, drillMode, rx, ry]);
+  }, [drillRunning, drillMode]);
 
   return (
-    <div data-testid="gamesir-precision-lab" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
-        <div>
-          <div style={{ fontSize: 12, fontWeight: 500, color: "rgba(210, 224, 245, 0.68)" }}>
-            Precision Diagnostics · 36-Sector Circularity &amp; Aim Drill
-          </div>
-          <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 300, color: "#FFFFFF", marginTop: 4 }}>
-            Precision Lab &amp; Stick Calibration
-          </h2>
-        </div>
-        <button type="button" onClick={onApplySmartCurve} className="ps5-frosted-pill-primary" style={{ height: 36, padding: "0 16px", fontSize: 12 }}>
-          Build Smart Curve in Analog Studio
-        </button>
+    <div data-testid="gamesir-precision-lab" className="precisionDesk">
+      <div className="aimControl">
+        <h2>Right stick tracking</h2>
+        <span>{livePad.connected?"Controller connected":"Connect a controller to start"}</span>
+        <button disabled={!ws.lastAimStats||drillRunning} onClick={onApplySmartCurve}>Build curve from last drill ↗</button>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.05fr", gap: 16 }}>
+      <div className="precisionGrid">
         {/* Left: 36-Sector Circularity & Calibration */}
         <div className="hz-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -1586,7 +1645,7 @@ export function GameSirPrecisionLabTab({
                   Finish Calibration
                 </button>
               ) : (
-                <button type="button" onClick={startCalibration} className="ps5-frosted-pill" style={{ height: 30, padding: "0 12px", fontSize: 11.5 }}>
+                <button type="button" disabled={!livePad.connected||calStep==="center"||drillRunning} onClick={startCalibration} className="ps5-frosted-pill" style={{ height: 30, padding: "0 12px", fontSize: 11.5 }}>
                   Start Calibration
                 </button>
               )}
@@ -1651,13 +1710,13 @@ export function GameSirPrecisionLabTab({
           {calNote && <div style={{ fontSize: 12, color: "#6EE7B7" }}>{calNote}</div>}
           {ws.calibration.calibratedAt && (
             <div style={{ fontSize: 11.5, color: "rgba(195,212,238,0.72)" }}>
-              Last Calibration ({ws.calibration.calibratedAt}): Pre {ws.calibration.preErrorPct}% -&gt; Post {ws.calibration.postErrorPct}%
+              Last Calibration ({ws.calibration.calibratedAt}): Measured error {ws.calibration.preErrorPct}%
             </div>
           )}
         </div>
 
         {/* Right: 3-Mode Interactive Aim Drill */}
-        <div className="hz-card" style={{ padding: 18, display: "flex", flexDirection: "column", gap: 12 }}>
+        <section className="drillField">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
             <div style={{ display: "flex", gap: 6 }}>
               {(
@@ -1679,7 +1738,7 @@ export function GameSirPrecisionLabTab({
               ))}
             </div>
             <button
-              type="button"
+              type="button" disabled={(!livePad.connected||calStep==="center"||calStep==="sweep")&&!drillRunning}
               onClick={() => {
                 playCue("button");
                 setDrillRunning((v) => !v);
@@ -1690,21 +1749,7 @@ export function GameSirPrecisionLabTab({
               {drillRunning ? "Stop Drill" : "Start Aim Drill"}
             </button>
           </div>
-
-          <canvas
-            ref={drillCanvasRef}
-            width={420}
-            height={196}
-            onPointerMove={(e) => {
-              if (!drillRunning) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              cursorRef.current = {
-                x: ((e.clientX - rect.left) / rect.width) * 420,
-                y: ((e.clientY - rect.top) / rect.height) * 196,
-              };
-            }}
-            style={{ width: "100%", height: 196, borderRadius: 14, border: "1px solid rgba(255,255,255,0.1)", background: "rgba(5, 10, 22, 0.94)" }}
-          />
+          <canvas ref={drillCanvasRef} width={720} height={480} aria-label="Right stick tracking field" />
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
             {[
@@ -1719,6 +1764,10 @@ export function GameSirPrecisionLabTab({
               </div>
             ))}
           </div>
+        </section>
+        <div className="drillAdjust">
+         <h3>Drill settings</h3>
+         {([{label:"Target speed",value:speed,set:setSpeed,min:60,max:480,unit:" px/s"},{label:"Variance",value:variance,set:setVariance,min:0,max:100,unit:"%"},{label:"Target radius",value:radius,set:setRadius,min:12,max:42,unit:" px"},{label:"Stick speed",value:sensitivity,set:setSensitivity,min:180,max:990,unit:" px/s"}]).map(p=><label key={p.label}>{p.label}<output>{p.value}{p.unit}</output><input type="range" min={p.min} max={p.max} value={p.value} onChange={e=>p.set(e.target.valueAsNumber)}/></label>)}
         </div>
       </div>
     </div>

@@ -20,7 +20,7 @@ const FAQ_ITEMS: FaqItem[] = [
     answer: [
       "No. Voltgeist is 100% open-source, transparent, and safe. Windows Defender SmartScreen warns on almost every independent free Windows application that does not pay hundreds of dollars per year for an EV code-signing certificate.",
       "Every single line of Rust, TypeScript, HID transport, and installer packaging is publicly auditable on GitHub. There is zero hidden telemetry, zero ads, zero keylogging, and zero background crypto or data collection.",
-      "Why does Voltgeist talk to USB, Bluetooth LE, and ViGEmBus? Only to read battery levels, apply deadzones/curves/RGB/vibration to your controller, and emulate a standard virtual Xbox 360 gamepad when you intentionally turn on PC Mode.",
+      "Why does Voltgeist talk to USB, Bluetooth LE, and ViGEmBus / Linux uinput? Only to read battery levels, apply deadzones/curves/RGB/vibration to your controller, and emulate a standard virtual gamepad when you intentionally turn on PC Mode.",
       "You can verify every release binary using its published SHA-256 checksum on GitHub Releases or compile the exact executable yourself from source.",
     ],
     linkLabel: "Inspect Full Source on GitHub",
@@ -47,7 +47,7 @@ const FAQ_ITEMS: FaqItem[] = [
     id: "anticheat",
     question: "Is PC Mode safe with competitive anti-cheat systems?",
     answer: [
-      "Voltgeist PC Mode uses the Microsoft WHQL-signed ViGEmBus virtual Xbox 360 driver to present a normal standard gamepad to games. It never injects DLLs into games, never reads game memory, and never installs HidHide automatically.",
+      "Voltgeist PC Mode uses the Microsoft WHQL-signed ViGEmBus virtual Xbox 360 driver on Windows, or the built-in kernel /dev/uinput interface on Linux, to present a normal standard gamepad to games. It never injects DLLs into games, never reads game memory, and never installs HidHide automatically.",
       "On native EasySMX and GameSir models, onboard settings (deadzones, curves, triggers, vibration, polling rate) are saved straight onto the controller hardware itself, so you do not even need PC Mode running during competitive matches.",
     ],
   },
@@ -55,15 +55,15 @@ const FAQ_ITEMS: FaqItem[] = [
     id: "disconnects",
     question: "Why does my 8000 Hz or wireless controller randomly disconnect mid-game?",
     answer: [
-      "Mid-game disconnects are usually caused by Windows USB Selective Suspend putting the dongle hub to sleep, an unpowered front-panel USB port struggling with 4000 Hz to 8000 Hz polling current, or a weak Bluetooth battery reading.",
-      "Open Hardware & Diagnostics in Settings and run the Smart Diagnosis Wizard or USB Power Audit. Voltgeist checks your real Windows power plan, USB root hubs, and live link stability and tells you the exact cause.",
+      "Mid-game disconnects are usually caused by OS USB power management (Windows USB Selective Suspend or Linux usbcore autosuspend) putting the dongle hub to sleep, an unpowered front-panel USB port struggling with 4000 Hz to 8000 Hz polling current, or a weak Bluetooth battery reading.",
+      "Open Hardware & Diagnostics in Settings and run the Smart Diagnosis Wizard or USB Power Audit. Voltgeist checks your real OS power policy, USB hubs, and live link stability and tells you the exact cause.",
     ],
   },
   {
     id: "linux",
     question: "Does Voltgeist support Linux and Steam Deck?",
     answer: [
-      "Yes. Voltgeist includes full Linux support for USB/HID (/dev/hidraw), GameSir native HID, EasySMX BLE via BlueZ, virtual gamepad PC Mode via /dev/uinput, PulseAudio/PipeWire audio haptics, Steam/Lutris/Heroic game detection, and an automated install script with udev rules.",
+      "Yes. Voltgeist ships native Ubuntu 24.04+ x86-64 .deb and .tar.gz packages with evdev gamepad reading, /dev/uinput virtual PC Mode (Voltgeist Virtual Gamepad), GameSir /dev/hidraw support, EasySMX BLE via BlueZ, PulseAudio/PipeWire audio haptics, Steam/Lutris/Heroic game detection, and one-click udev setup (70-voltgeist-controllers.rules).",
     ],
   },
   {

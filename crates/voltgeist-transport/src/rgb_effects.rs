@@ -15,6 +15,8 @@ pub struct RgbEffectStreamConfig {
     pub idle_timeout_sec: u16,
     pub audio_style: String,
     pub audio_sensitivity: u8,
+    #[serde(default)]
+    pub beat_flash_boost: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,7 +173,12 @@ pub fn evaluate_rgb_effect_frame(
                 + 0.28 * (elapsed_sec * 4.7 * speed_mul).sin()
                 + 0.20 * (elapsed_sec * 11.3 * speed_mul).cos();
             let u = flicker.clamp(0.0, 1.0);
-            let (r, g, b) = lerp_rgb((0xFF, 0x22, 0x00), (0xFF, 0x9E, 0x10), u);
+            let (low_c, high_c) = if cfg.palette.len() >= 2 {
+                (p0, p1)
+            } else {
+                (p0, lerp_rgb(p0, (0xFF, 0xC8, 0x30), 0.65))
+            };
+            let (r, g, b) = lerp_rgb(low_c, high_c, u);
             let br = ((0.35 + 0.65 * u) * f32::from(max_b)).round() as u8;
             (r, g, b, br.max(1))
         }
@@ -183,13 +190,18 @@ pub fn evaluate_rgb_effect_frame(
         }
         "stick_heat" => {
             let u = pad.stick_mag.clamp(0.0, 1.0);
-            let (r, g, b) = lerp_rgb((0x1E, 0x64, 0xFF), (0xFF, 0x28, 0x18), u);
+            let (r, g, b) = lerp_rgb(p0, p1, u);
             let br = ((0.22 + 0.78 * u) * f32::from(max_b)).round() as u8;
             (r, g, b, br.max(1))
         }
         "button_flash" => {
             if pad.any_button_pressed {
-                (0xFF, 0xFF, 0xFF, max_b.max(0xC0))
+                let flash = if cfg.palette.len() >= 2 {
+                    p1
+                } else {
+                    lerp_rgb(p0, (0xFF, 0xFF, 0xFF), 0.75)
+                };
+                (flash.0, flash.1, flash.2, max_b.max(0xC0))
             } else {
                 (p0.0, p0.1, p0.2, (f32::from(max_b) * 0.28).round().max(1.0) as u8)
             }
@@ -204,23 +216,53 @@ pub fn evaluate_rgb_effect_frame(
         }
         "screen_ambient" => (screen_rgb.0, screen_rgb.1, screen_rgb.2, max_b),
         "audio_reactive" => {
-            let sens = f32::from(cfg.audio_sensitivity.clamp(10, 100)) / 65.0;
-            let live_energy = (audio.rms.max(audio.bass) * sens).clamp(0.0, 1.0);
-            let energy = if live_energy > 0.02 {
-                live_energy
+            let sens = f32::from(cfg.audio_sensitivity.clamp(10, 100)) / 55.0;
+            let raw_peak = audio.rms.max(audio.bass * 1.15).max(audio.mid * 0.9);
+            let live_energy = (raw_peak * sens).clamp(0.0, 1.0);
+            let beat_hit = cfg.beat_flash_boost && (audio.bass * sens > 0.62 || live_energy > 0.72);
+            let style = cfg.audio_style.trim().to_ascii_lowercase();
+            let (r, g, b) = if style == "bass fire" {
+                let low_c = if cfg.palette.len() >= 2 { p0 } else { (0xFF, 0x22, 0x00) };
+                let high_c = if cfg.palette.len() >= 2 { p1 } else { (0xFF, 0xD0, 0x20) };
+                lerp_rgb(low_c, high_c, live_energy)
+            } else if style == "aurora" {
+                let low_c = if cfg.palette.len() >= 2 { p0 } else { (0x10, 0xB9, 0x81) };
+                let high_c = if cfg.palette.len() >= 2 { p1 } else { (0xA8, 0x55, 0xF7) };
+                lerp_rgb(low_c, high_c, live_energy)
+            } else if style == "beat shift" {
+                if live_energy <= 0.015 {
+                    p0
+                } else {
+                    let idx = ((audio.bass * 6.0 + elapsed_sec * 0.8 * speed_mul).floor() as usize) % palette.len();
+                    palette[idx]
+                }
+            } else if style == "drop strobe" {
+                if beat_hit || live_energy > 0.65 {
+                    lerp_rgb(p1, (0xFF, 0xFF, 0xFF), 0.45)
+                } else {
+                    p0
+                }
+            } else if style == "spectrum" {
+                let hue = ((audio.bass * 40.0) + (audio.mid * 140.0) + (audio.treble * 280.0)) % 360.0;
+                hsv_to_rgb(hue, 0.95, 1.0)
+            } else if palette.len() >= 2 {
+                let pos = (live_energy * ((palette.len() - 1) as f32)).clamp(0.0, (palette.len() - 1) as f32);
+                let idx = (pos.floor() as usize).min(palette.len() - 1);
+                let next = (idx + 1).min(palette.len() - 1);
+                lerp_rgb(palette[idx], palette[next], pos - pos.floor())
             } else {
-                // Smooth gentle ambient pulse while waiting for audio playback
-                0.28 + 0.22 * (0.5 + 0.5 * (elapsed_sec * 2.2 * speed_mul).sin())
-            };
-            let hue = ((elapsed_sec * 30.0 * speed_mul) + audio.treble * 160.0 + audio.bass * 90.0) % 360.0;
-            let (r, g, b) = if cfg.audio_style.eq_ignore_ascii_case("Bass Fire") {
-                lerp_rgb((0xFF, 0x22, 0x00), (0xFF, 0xD0, 0x20), energy)
-            } else if cfg.audio_style.eq_ignore_ascii_case("Aurora") {
-                lerp_rgb((0x10, 0xB9, 0x81), (0xA8, 0x55, 0xF7), energy)
-            } else {
+                let hue = ((elapsed_sec * 24.0 * speed_mul) + audio.treble * 160.0 + audio.bass * 90.0) % 360.0;
                 hsv_to_rgb(hue, 0.95, 1.0)
             };
-            let br = ((0.18 + 0.82 * energy) * f32::from(max_b)).round() as u8;
+            // Never fabricate a fake sine wave during silence: settle cleanly to a calm low glow.
+            let br_factor = if live_energy <= 0.015 {
+                0.08
+            } else if beat_hit {
+                1.0
+            } else {
+                (0.14 + 0.86 * live_energy).clamp(0.14, 1.0)
+            };
+            let br = (br_factor * f32::from(max_b)).round() as u8;
             (r, g, b, br.max(1))
         }
         _ => {
@@ -236,6 +278,28 @@ pub fn evaluate_rgb_effect_frame(
         brightness_byte: br,
         mode_byte: voltgeist_protocol::codec::X20_PRO_LIGHT_MODE_SOLID,
     }
+}
+
+
+static LAST_PREVIEW: std::sync::Mutex<Option<(std::time::Instant, LiveRgbFrame)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn record_preview(frame: LiveRgbFrame) {
+    if let Ok(mut value) = LAST_PREVIEW.lock() {
+        *value = Some((std::time::Instant::now(), frame));
+    }
+}
+
+pub fn preview_frame() -> Option<[u8; 4]> {
+    let (time, frame) = (*LAST_PREVIEW.lock().ok()?)?;
+    (time.elapsed().as_millis() < 1100).then_some([frame.r, frame.g, frame.b, frame.brightness_byte])
+}
+
+#[cfg(test)]
+#[test]
+fn live_preview_preserves_device_bytes() {
+    record_preview(LiveRgbFrame {r: 92, g: 5, b: 149, brightness_byte: 180, mode_byte: 0});
+    assert_eq!(preview_frame(), Some([92, 5, 149, 180]));
 }
 
 #[cfg(test)]
@@ -269,6 +333,7 @@ mod tests {
                 idle_timeout_sec: 30,
                 audio_style: "Auto".into(),
                 audio_sensitivity: 70,
+                beat_flash_boost: true,
             };
             let f = evaluate_rgb_effect_frame(
                 &cfg,
@@ -295,5 +360,58 @@ mod tests {
                 assert_eq!((f.r, f.g, f.b), (12, 220, 180));
             }
         }
+    }
+
+    #[test]
+    fn custom_palette_is_honored_and_silent_audio_does_not_fabricate_wave() {
+        let palette = vec!["#00E5FF".into(), "#10B981".into()];
+        let ember_cfg = RgbEffectStreamConfig {
+            effect: "ember_shimmer".into(),
+            color_hex: "#00E5FF".into(),
+            palette: palette.clone(),
+            brightness: 80,
+            speed: 50,
+            write_cap_hz: 10,
+            idle_timeout_sec: 30,
+            audio_style: "Auto".into(),
+            audio_sensitivity: 70,
+            beat_flash_boost: false,
+        };
+        let ember = evaluate_rgb_effect_frame(
+            &ember_cfg,
+            0.5,
+            LivePadTelemetry::default(),
+            LiveAudioRgbMetrics::default(),
+            (0, 0, 0),
+        );
+        assert!(ember.g > ember.r && ember.b > ember.r);
+
+        let audio_cfg = RgbEffectStreamConfig {
+            effect: "audio_reactive".into(),
+            color_hex: "#00E5FF".into(),
+            palette,
+            brightness: 80,
+            speed: 50,
+            write_cap_hz: 10,
+            idle_timeout_sec: 30,
+            audio_style: "Beat Shift".into(),
+            audio_sensitivity: 70,
+            beat_flash_boost: true,
+        };
+        let silent_a = evaluate_rgb_effect_frame(
+            &audio_cfg,
+            0.25,
+            LivePadTelemetry::default(),
+            LiveAudioRgbMetrics::default(),
+            (0, 0, 0),
+        );
+        let silent_b = evaluate_rgb_effect_frame(
+            &audio_cfg,
+            1.75,
+            LivePadTelemetry::default(),
+            LiveAudioRgbMetrics::default(),
+            (0, 0, 0),
+        );
+        assert_eq!((silent_a.r, silent_a.g, silent_a.b, silent_a.brightness_byte), (silent_b.r, silent_b.g, silent_b.b, silent_b.brightness_byte));
     }
 }

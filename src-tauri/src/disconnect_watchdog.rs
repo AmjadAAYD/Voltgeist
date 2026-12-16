@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -305,6 +305,7 @@ fn query_controller_registry_power_flags(pnp_ids: &[String]) -> Vec<String> {
             let up = id.to_ascii_uppercase();
             if !(up.starts_with("USB\\VID_3537")
                 || up.starts_with("USB\\VID_413D")
+                || up.starts_with("USB\\VID_2DC8")
                 || up.starts_with("USB\\VID_045E&PID_028E")
                 || up.starts_with("USB\\VID_2345&PID_E062"))
             {
@@ -338,7 +339,7 @@ fn query_controller_registry_power_flags(pnp_ids: &[String]) -> Vec<String> {
                     .unwrap_or_default()
                     .trim()
                     .to_ascii_lowercase();
-                if !matches!(vid.as_str(), "3537" | "413d" | "2345" | "045e") {
+                if !matches!(vid.as_str(), "3537" | "413d" | "2dc8" | "2345" | "045e") {
                     continue;
                 }
                 let ctrl = std::fs::read_to_string(dir.join("power/control"))
@@ -425,29 +426,49 @@ fn query_recent_windows_usb_events() -> Vec<WindowsUsbSystemEvent> {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Some(out) = run_hidden_command(
+        let raw = run_hidden_command(
             "journalctl",
             &["-k", "--since", "24 hours ago", "--no-pager", "-n", "120"],
-        ) {
-            for line in out.lines().rev() {
-                let lo = line.to_ascii_lowercase();
-                if (lo.contains("usb") || lo.contains("xhci"))
-                    && (lo.contains("disconnect")
-                        || lo.contains("reset")
-                        || lo.contains("error")
-                        || lo.contains("over-current")
-                        || lo.contains("device not accepting"))
-                {
-                    events.push(WindowsUsbSystemEvent {
-                        timestamp: line.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
-                        provider: "Linux Kernel USB / xHCI".into(),
-                        event_id: 0,
-                        message: line.chars().take(220).collect(),
-                    });
-                    if events.len() >= 5 {
-                        break;
-                    }
-                }
+        )
+        .or_else(|| run_hidden_command("dmesg", &["-T"]))
+        .or_else(|| run_hidden_command("dmesg", &[]));
+        if let Some(out) = raw {
+            events.extend(parse_linux_kernel_usb_events(&out));
+        }
+    }
+    events
+}
+
+#[allow(dead_code)]
+pub fn parse_linux_kernel_usb_events(stdout: &str) -> Vec<WindowsUsbSystemEvent> {
+    let mut events = Vec::new();
+    for line in stdout.lines().rev() {
+        let lo = line.to_ascii_lowercase();
+        let is_controller_bus = lo.contains("usb")
+            || lo.contains("xhci")
+            || lo.contains("hid-generic")
+            || lo.contains("xpad")
+            || lo.contains("bluetooth");
+        let is_drop_symptom = lo.contains("disconnect")
+            || lo.contains("reset")
+            || lo.contains("error")
+            || lo.contains("over-current")
+            || lo.contains("timed out")
+            || lo.contains("device not accepting");
+        if is_controller_bus && is_drop_symptom {
+            let provider = if lo.contains("bluetooth") {
+                "Linux Kernel Bluetooth"
+            } else {
+                "Linux Kernel USB / xHCI"
+            };
+            events.push(WindowsUsbSystemEvent {
+                timestamp: line.split_whitespace().take(3).collect::<Vec<_>>().join(" "),
+                provider: provider.into(),
+                event_id: 0,
+                message: line.chars().take(220).collect(),
+            });
+            if events.len() >= 5 {
+                break;
             }
         }
     }
@@ -546,6 +567,7 @@ struct WatchdogInner {
 }
 
 pub struct DisconnectWatchdogManager {
+    generation: Arc<AtomicU64>,
     armed: Arc<AtomicBool>,
     inner: Arc<Mutex<WatchdogInner>>,
     app_state: Arc<Mutex<AppState>>,
@@ -558,6 +580,7 @@ impl DisconnectWatchdogManager {
         wasapi_runtime: Arc<Mutex<WasapiHapticsRuntime>>,
     ) -> Self {
         Self {
+            generation: Arc::new(AtomicU64::new(0)),
             armed: Arc::new(AtomicBool::new(false)),
             inner: Arc::new(Mutex::new(WatchdogInner {
                 snapshot: DisconnectWatchdogSnapshot::default(),
@@ -745,12 +768,14 @@ impl DisconnectWatchdogManager {
 
     fn spawn_monitor_loop(&self) {
         let armed = Arc::clone(&self.armed);
+        let generation=Arc::clone(&self.generation);
+        let session=generation.fetch_add(1, Ordering::SeqCst)+1;
         let inner = Arc::clone(&self.inner);
         let app_state = Arc::clone(&self.app_state);
         let wasapi_runtime = Arc::clone(&self.wasapi_runtime);
 
         let _ = thread::Builder::new()
-            .name("x20-disconnect-watchdog".into())
+            .name("voltgeist-disconnect-watchdog".into())
             .spawn(move || {
                 let mut prev_xinput_connected = false;
                 let mut prev_packet_num: u32 = 0;
@@ -769,18 +794,30 @@ impl DisconnectWatchdogManager {
                 let mut active_open_event_id: Option<u64> = None;
 
                 // Seed initial baseline cleanly so arming with no controller connected doesn't fake a drop
-                let init_xi = poll_all_xinput_slots();
-                if let Some(first_live) = init_xi.iter().find(|s| s.connected) {
+                // Pin the player for this recording. Other connected pads must not mask a drop.
+                let monitored=app_state.lock().map(|s|s.active_slot.clamp(1,4)).unwrap_or(1);
+                let wired_x01=app_state.lock().map(|st|st.slots.iter().any(|s|s.slot_index==monitored && s.model_id==voltgeist_protocol::models::ControllerModelId::X01)).unwrap_or(false);
+                let sample=||{
+                    let mut slots=poll_all_xinput_slots();
+                    if wired_x01 {
+                        slots.retain(|s|s.slot_index!=monitored);
+                        if let Some(v)=voltgeist_transport::x01::snapshot(monitored){slots.push(v)}
+                    }
+                    slots
+                };
+                let init_xi = sample();
+                if let Some(first_live) = init_xi.iter().find(|s| s.slot_index==monitored && s.connected) {
                     prev_xinput_connected = true;
                     prev_packet_num = first_live.packet_number;
                 }
 
-                while armed.load(Ordering::SeqCst) {
-                    let xi = poll_all_xinput_slots();
+                while armed.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst)==session {
+                    let xi = sample();
                     let pnp = enumerate_pnp_instance_ids();
                     let usb_links = classify_pnp_instances(&pnp);
 
-                    let live_slot = xi.iter().find(|s| s.connected);
+                    if !armed.load(Ordering::SeqCst)||generation.load(Ordering::SeqCst)!=session{break}
+                    let live_slot = xi.iter().find(|s| s.slot_index==monitored && s.connected);
                     let now_connected = live_slot.is_some();
                     let active_xi_count = xi.iter().filter(|s| s.connected).count();
                     let usb_present = !usb_links.is_empty();
@@ -791,8 +828,7 @@ impl DisconnectWatchdogManager {
                         .and_then(|st| {
                             st.slots
                                 .iter()
-                                .find(|s| s.slot_index == st.active_slot)
-                                .or_else(|| st.slots.first())
+                                .find(|s| s.slot_index == monitored)
                                 .map(|s| (s.display_name.clone(), s.polling_hz, s.battery_pct))
                         })
                         .unwrap_or_else(|| ("Controller".into(), 0, None));
@@ -804,7 +840,7 @@ impl DisconnectWatchdogManager {
 
                     // Track packet-interval jitter/stalls while controller is live and sending input
                     if let Some(live) = live_slot {
-                        if live.packet_number != prev_packet_num {
+                        if !prev_xinput_connected {last_packet_tick=Instant::now();prev_packet_num=live.packet_number;} else if live.packet_number != prev_packet_num {
                             let gap_ms = last_packet_tick.elapsed().as_millis() as u64;
                             prev_packet_num = live.packet_number;
                             last_packet_tick = Instant::now();
@@ -835,6 +871,7 @@ impl DisconnectWatchdogManager {
                         drop_battery_pct = slot_bat;
                         drop_haptics_active = haptics_running;
                         drop_pre_gap_ms = max_recent_gap_ms;
+                        max_recent_gap_ms = 0;
                         active_open_event_id = None;
                         if let Ok(mut guard) = inner.lock() {
                             guard.snapshot.currently_dropped = true;

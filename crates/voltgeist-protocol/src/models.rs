@@ -10,6 +10,7 @@ pub enum ControllerModelId {
     X15,
     X10,
     X05Pro,
+    X01,
     D10,
     Dune,
     #[serde(rename = "gamesir_g7_pro_8k", alias = "gamesir_g7_pro8k")]
@@ -20,11 +21,25 @@ pub enum ControllerModelId {
     #[serde(rename = "gamesir_tarantula_pro_8k", alias = "gamesir_tarantula_pro8k")]
     GamesirTarantulaPro8k,
     GamesirG7Se,
+    #[serde(rename = "eightbitdo_ultimate_2_wireless")]
+    EightbitdoUltimate2Wireless,
+    #[serde(rename = "eightbitdo_ultimate_2c")]
+    EightbitdoUltimate2c,
+    #[serde(rename = "eightbitdo_ultimate_bt")]
+    EightbitdoUltimateBt,
+    #[serde(rename = "eightbitdo_ultimate_24g")]
+    EightbitdoUltimate24g,
+    #[serde(rename = "eightbitdo_pro_2")]
+    EightbitdoPro2,
+    #[serde(rename = "eightbitdo_ultimate_3mode")]
+    EightbitdoUltimate3Mode,
     GenericKeylinker,
     GenericXinput,
 }
 
 impl ControllerModelId {
+    pub fn is_eightbitdo(self) -> bool { matches!(self,Self::EightbitdoUltimate2Wireless | Self::EightbitdoUltimate2c | Self::EightbitdoUltimateBt | Self::EightbitdoUltimate24g | Self::EightbitdoPro2 | Self::EightbitdoUltimate3Mode) }
+
     pub fn is_gamesir(self) -> bool {
         matches!(
             self,
@@ -203,7 +218,7 @@ pub fn controller_catalog() -> Vec<ControllerCatalogEntry> {
         raw_hex: "03030300000000000000".to_string(),
     };
 
-    vec![
+    let mut entries = vec![
         ControllerCatalogEntry {
             id: ControllerModelId::X20Pro,
             name: "EasySMX X20 Pro".into(),
@@ -693,13 +708,13 @@ pub fn controller_catalog() -> Vec<ControllerCatalogEntry> {
             vendor: "Auto-Discovery".into(),
             tagline: "Probes HOST_GUID and HOST_MENU Kind 1 to unlock supported pages safely".into(),
             accent_hex: "#3D8BFF".into(),
-            image_path: "/controllers/x20/front-full.webp".into(),
-            rear_image_path: "/controllers/x20/rear-full.webp".into(),
+            image_path: "/controllers/generic-pad.svg".into(),
+            rear_image_path: "/controllers/generic-pad.svg".into(),
             finishes: vec![finish(
                 "native",
                 "Standard",
-                "/controllers/x20/front-full.webp",
-                "/controllers/x20/rear-full.webp",
+                "/controllers/generic-pad.svg",
+                "/controllers/generic-pad.svg",
                 "#94A3B8",
             )],
             max_polling_hz: 250,
@@ -774,9 +789,116 @@ pub fn controller_catalog() -> Vec<ControllerCatalogEntry> {
             macro_slots: slots_vec(&["P1", "P2", "P3", "P4"]),
             native_supported: false,
             keylinker_capable: false,
-            default_capabilities: generic_xi_caps,
+            default_capabilities: generic_xi_caps.clone(),
         },
-    ]
+    ];
+    for (id, name, tagline, folder, max_hz, has_rgb, has_gyro, paddles) in [
+        (
+            ControllerModelId::EightbitdoUltimate2Wireless,
+            "8BitDo Ultimate 2 Wireless",
+            "V2 Native HID · Fire Ring RGB, gyro & 4 extra controls",
+            "eightbitdo_ultimate_2_wireless",
+            1000u16,
+            true,
+            true,
+            &["P1", "P2", "L4", "R4"][..],
+        ),
+        (
+            ControllerModelId::EightbitdoUltimate2c,
+            "8BitDo Ultimate 2C Wireless",
+            "1000 Hz · PC Mode · L4/R4 bumpers",
+            "eightbitdo_ultimate_2c",
+            1000,
+            false,
+            false,
+            &["L4", "R4"][..],
+        ),
+        (
+            ControllerModelId::EightbitdoUltimateBt,
+            "8BitDo Ultimate Bluetooth",
+            "V1 Native HID · Switch layout · USB & Bluetooth",
+            "eightbitdo_ultimate_bt",
+            250,
+            false,
+            true,
+            &["P1", "P2"][..],
+        ),
+        (
+            ControllerModelId::EightbitdoUltimate24g,
+            "8BitDo Ultimate 2.4G",
+            "V1 Native HID · Xbox layout · 2.4 GHz & USB",
+            "eightbitdo_ultimate_24g",
+            250,
+            false,
+            false,
+            &["P1", "P2"][..],
+        ),
+        (
+            ControllerModelId::EightbitdoPro2,
+            "8BitDo Pro 2",
+            "V1 Native HID · Symmetric sticks · P1/P2 paddles",
+            "eightbitdo_pro_2",
+            250,
+            false,
+            true,
+            &["P1", "P2"][..],
+        ),
+        (
+            ControllerModelId::EightbitdoUltimate3Mode,
+            "8BitDo Ultimate 3-Mode",
+            "Xbox GIP · PC Mode · P1/P2 rear paddles",
+            "eightbitdo_ultimate_3mode",
+            250,
+            false,
+            false,
+            &["P1", "P2"][..],
+        ),
+    ] {
+        let finishes = crate::eightbitdo::finishes(folder);
+        let (front, rear) = finishes
+            .first()
+            .map(|f| (f.front_image.clone(), f.rear_image.clone()))
+            .unwrap_or_else(|| {
+                (
+                    format!("/controllers/{folder}/front-full.webp"),
+                    format!("/controllers/{folder}/rear-full.webp"),
+                )
+            });
+        let native_supported = crate::eightbitdo::eightbitdo_native_format_for_model(id).is_some();
+        entries.push(ControllerCatalogEntry {
+            id,
+            name: name.into(),
+            vendor: "8BitDo".into(),
+            tagline: tagline.into(),
+            accent_hex: "#DC2626".into(),
+            image_path: front,
+            rear_image_path: rear,
+            finishes,
+            max_polling_hz: max_hz,
+            has_screen: false,
+            has_rgb,
+            has_gyro,
+            has_trigger_haptics: false,
+            motor_count: 2,
+            macro_slots: slots_vec(paddles),
+            native_supported,
+            keylinker_capable: false,
+            default_capabilities: generic_xi_caps.clone(),
+        });
+    }
+    entries.push(ControllerCatalogEntry {
+        id: ControllerModelId::X01, name: "EasySMX X01".into(), vendor: "EasySMX".into(),
+        tagline: "Wired XInput · PC Mode · Optional XUSB button reader".into(),
+        accent_hex: "#E9B557".into(), image_path: "/controllers/x01/front-full.png".into(),
+        rear_image_path: "/controllers/x01/rear-full.png".into(),
+        finishes: vec![
+            finish("native","Black","/controllers/x01/front-full.png","/controllers/x01/rear-full.png","#242428"),
+            finish("white","White","/controllers/x01/finishes/white/front-full.png","/controllers/x01/finishes/white/rear-full.png","#ECEBED"),
+        ],
+        max_polling_hz: 1000, has_screen:false, has_rgb:false, has_gyro:false, has_trigger_haptics:false,
+        motor_count:2, macro_slots:vec![], native_supported:false, keylinker_capable:false, default_capabilities:generic_xi_caps,
+    });
+    entries
 }
 
 /// Constructs an honest player slot. Hardware connection, battery, and firmware stay
@@ -806,6 +928,7 @@ pub fn make_slot_with_link(
         .expect("model present in catalog");
 
     let discovery_mode = match model_id {
+        ControllerModelId::X01 => "USB XInput · PC Mode".into(),
         ControllerModelId::X20Pro => "KeyLinker BLE + 160x80 Screen".into(),
         ControllerModelId::X20 => "KeyLinker BLE (4-Level Battery)".into(),
         ControllerModelId::X10 => "KRLY / QMacro BLE GATT (EasyGamepad)".into(),
@@ -959,6 +1082,7 @@ mod tests {
             ControllerModelId::X15,
             ControllerModelId::X10,
             ControllerModelId::X05Pro,
+            ControllerModelId::X01,
         ] {
             let entry = catalog.iter().find(|c| c.id == model).unwrap();
             assert!(
@@ -976,6 +1100,7 @@ mod tests {
             (ControllerModelId::X20Pro, "\"x20_pro\""),
             (ControllerModelId::X15, "\"x15\""),
             (ControllerModelId::X10, "\"x10\""),
+            (ControllerModelId::X01, "\"x01\""),
             (ControllerModelId::X05Pro, "\"x05_pro\""),
             (ControllerModelId::D10, "\"d10\""),
             (ControllerModelId::Dune, "\"dune\""),

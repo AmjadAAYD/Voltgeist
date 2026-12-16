@@ -7,6 +7,7 @@ pub mod d10;
 pub mod discovery;
 pub mod gamedb;
 pub mod games;
+pub mod eightbitdo;
 pub mod gamesir;
 pub mod keylinker;
 pub mod krly;
@@ -76,14 +77,23 @@ pub use games::{
     list_cached_game_icons, load_cached_games_fast, resolve_steam_store_art, save_cached_games,
     scan_installed_games, search_and_add_game_match, ResolvedGameArt,
 };
+pub use eightbitdo::{
+    eightbitdo_device_from_vid_pid, eightbitdo_native_format_for_model,
+    eightbitdo_native_format_for_pid, eightbitdo_pid_uses_gamepad_config_collection,
+    eightbitdo_pid_uses_header_crc, validate_safe_eightbitdo_packet, EightBitDoDongleBattery,
+    EightBitDoMacroV1Write, EightBitDoProfilePatch, EightBitDoProfileSummary,
+    EightBitDoSlotSummary, EightBitDoVersionInfo, Format as EightBitDoFormat,
+    Profile as EightBitDoProfile, EIGHTBITDO_VID, ULTIMATE2_WIRELESS_INTERNAL_PID,
+};
 pub use gamesir::{
     build_gamesir_packet, compile_gamesir_register_writes, decode_gamesir_game_profile,
     decode_gamesir_home_ring_quad, decode_gamesir_light_profile, decode_gamesir_profile_for_model,
     encode_gamesir_game_profile, encode_gamesir_home_ring_quad, encode_gamesir_light_profile,
     gamesir_bank, gamesir_calibration_packet, gamesir_cmd, gamesir_decode_battery_and_charging,
-    gamesir_device_from_vid_pid, gamesir_diff_range, gamesir_heartbeat_packet,
-    gamesir_keycode_from_label, gamesir_light_preset, gamesir_light_status_packet,
-    gamesir_macro_record_packet, gamesir_model_has_battery, gamesir_model_profile_size,
+    gamesir_device_from_vid_pid, gamesir_device_from_vid_pid_and_name, gamesir_diff_range,
+    gamesir_heartbeat_packet, gamesir_keycode_from_label, gamesir_light_preset,
+    gamesir_light_status_packet, gamesir_macro_record_packet, gamesir_model_has_battery,
+    gamesir_model_profile_size, gamesir_pid_supports_fff0_config,
     gamesir_read_current_profile_packet, gamesir_read_fw_packet, gamesir_read_profile_packets,
     gamesir_report_rate_code, gamesir_report_rate_hz, gamesir_switch_profile_packet,
     gamesir_vibrate_packet, gamesir_write_profile_packets, is_populated_gamesir_state_report,

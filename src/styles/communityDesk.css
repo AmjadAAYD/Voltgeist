@@ -1,0 +1,154 @@
+.communityDesk {
+  font:
+    400 clamp(13px, 1vw, 19px) / 1.4 "Segoe UI",
+    sans-serif;
+  --silver: #c2cdd9;
+}
+.communityDesk .communityNav,
+.communityDesk .communityBanner,
+.communityDesk aside.scroll-clean {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+}
+.communityDesk .communityNav {
+  border-bottom: 1px solid #ffffff29 !important;
+  padding-bottom: 1px !important;
+}
+.communityDesk .communityNav button[data-testid^="community-tab-"] {
+  background: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 0 !important;
+  margin-right: 1.5em;
+  height: 3em !important;
+  color: var(--silver);
+  font-size: 1.08em !important;
+  font-weight: 400;
+  position: relative;
+}
+.communityDesk .communityNav button:is(:hover, [aria-current="true"]) {
+  color: white;
+}
+.communityNav [aria-current="true"]::after {
+  content: "";
+  position: absolute;
+  bottom: -2px;
+  left: 0;
+  right: 0;
+  background: white;
+  height: 2px;
+  box-shadow: 0 1px 12px #ffffff99;
+  animation: tabGlow 0.22s ease-out;
+}
+.communityDesk button:not([role="switch"]),
+.communityDesk input,
+.communityDesk select {
+  border-radius: 4px !important;
+  box-shadow: none !important;
+}
+.communityDesk .communityBanner {
+  color: var(--silver);
+  font-size: 0.95em !important;
+  margin-bottom: 7px;
+}
+.communityDesk .communityBanner button {
+  border: none;
+  background: none;
+  color: #c1e7ff;
+  text-decoration: underline;
+  padding: 0 10px;
+}
+.communityDesk [hidden] {
+  display: none !important;
+}
+.communityDesk aside.scroll-clean {
+  gap: 1.15em !important;
+  padding-right: 1.45em !important;
+  border-right: 1px solid #ffffff26 !important;
+}
+.communityDesk aside.scroll-clean :is(select, input),
+.communityDesk .creationKind select {
+  display: block;
+  width: 100%;
+  background: #141921cf !important;
+  color: white;
+  border: 1px solid #ffffff30 !important;
+  height: 2.65em !important;
+  padding: 0 0.7em;
+  font: 400 13px "Segoe UI" !important;
+  letter-spacing: 0;
+}
+.communityDesk aside.scroll-clean option,
+.communityDesk aside.scroll-clean optgroup {
+  background: #141921;
+}
+.communityDesk .creationKind,
+.communityDesk aside.scroll-clean > div > div:first-child:not(:has(*)) {
+  font-size: 11px !important;
+  text-transform: uppercase;
+  color: var(--silver) !important;
+  letter-spacing: 0.09em;
+  font-weight: 600;
+}
+.communityDesk .creationKind select {
+  margin-top: 0.55em;
+}
+.communityDesk .communityStory {
+  background: linear-gradient(132deg, #252d37d9, #0d131bd9) !important;
+  border-radius: 6px !important;
+  border: 1px solid #ffffff17 !important;
+  box-shadow: none !important;
+  transition:
+    background-color 0.16s,
+    border-color 0.16s;
+}
+.communityDesk .communityStory:is(:hover, :focus-within) {
+  border-color: #ffffff8a !important;
+}
+.communityDesk .communityStory > div:first-child {
+  grid-template-columns: minmax(0, 1fr) auto !important;
+}
+.communityDesk .communityStory > div:first-child > div:first-child {
+  width: 100% !important;
+  height: clamp(102px, 17vh, 245px) !important;
+  grid-column: 1/-1;
+  border-radius: 3px !important;
+  background-color: #0004 !important;
+  border: 0 !important;
+}
+.communityDesk .communityStory img {
+  object-fit: contain !important;
+}
+.communityDesk form:has([data-testid="community-publish-title"]) {
+  border-width: 1px 0 0 !important;
+  background: none !important;
+  box-shadow: none !important;
+  padding: 12px 0 3px !important;
+  border-radius: 0 !important;
+}
+@media (max-width: 1150px) {
+  .communityDesk .communityNav button[data-testid^="community-tab-"] {
+    margin-right: 0.8em;
+    font-size: 13px !important;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .communityDesk .communityNav ~ div:not(.communityBanner) {
+    animation: vgCommunityEnter 0.24s ease-out both;
+  }
+  @keyframes vgCommunityEnter {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

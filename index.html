@@ -5,23 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Voltgeist</title>
     <link rel="icon" type="image/png" href="/brand/voltgeist-icon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
     <style>
-      html,
-      body,
-      #root {
-        margin: 0;
-        padding: 0;
-        background-color: #000000;
-      }
+      html,body,#root{margin:0;padding:0;background-color:#101722}
+      #vg-arrival{position:fixed;inset:0;overflow:hidden;z-index:10000;background:radial-gradient(ellipse at 57% 51%,#285587,#101f46 49%,#050c21 90%);isolation:isolate}
+      #vg-arrival canvas{position:absolute;width:100%;height:100%;inset:0}
+      #vg-arrival.depart{opacity:0;transition:opacity .94s cubic-bezier(.42,0,.22,1);pointer-events:none}
+      @media(prefers-reduced-motion:reduce){#vg-arrival canvas{animation:none}}
     </style>
+    <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&amp;family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" />
   </head>
   <body>
+    <div id="vg-arrival" aria-hidden="true"></div>
+    <script src="/arrival.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

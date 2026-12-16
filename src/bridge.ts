@@ -1,11 +1,15 @@
+import {linux} from "./lib/platform";
 import type { StudioConfigState } from "./views/studio/studioConfig";
 
+import {previewModels, eightbitdoModels} from "./lib/eightbitdoModels";
 export type ControllerModelId =
+  | (typeof eightbitdoModels)[number]["id"]
   | "x20"
   | "x20_pro"
   | "x15"
   | "x10"
   | "x05_pro"
+  | "x01"
   | "d10"
   | "dune"
   | "gamesir_g7_pro_8k"
@@ -149,6 +153,7 @@ export interface GameSirFullApplyPayload {
   switch_abxy_swap: boolean;
   remaps: [string, [number, number, number]][];
   turbo_hz: [string, number][];
+  continuous_trigger?: [string, boolean][];
   macros: GameSirPaddleMacroWrite[];
   gyro_aim: GameSirMotionWrite | null;
   gyro_tilt: GameSirMotionWrite | null;
@@ -273,6 +278,7 @@ export interface GameSirGameProfile {
 }
 
 export interface GameSirLiveState {
+  l5: boolean; r5: boolean;
   lx: number;
   ly: number;
   rx: number;
@@ -500,6 +506,7 @@ export interface DiscordRpcStatus {
 }
 
 export interface TrayStatusUpdate {
+  tab_percent: number | null;
   controller_name: string;
   connected: boolean;
   transport: string;
@@ -649,6 +656,7 @@ export interface ControllerLightingReadout {
 }
 
 export type WallpaperSourceKind =
+  | "workshop"
   | "official_update"
   | "official_live"
   | "official_store"
@@ -855,6 +863,7 @@ export interface RgbEffectStreamConfig {
   idle_timeout_sec: number;
   audio_style: string;
   audio_sensitivity: number;
+  beat_flash_boost?: boolean;
 }
 
 export interface VibrationPattern {
@@ -963,6 +972,83 @@ export interface BleKeyLinkerDevice {
   probe_packets_hex: string[];
 }
 
+export type EightBitDoFormat = "bluetooth" | "radio" | "ultimate2";
+
+export interface DeviceTuning {
+  name?: string;
+  features?: number;
+  motion?: [number,number,number,number,number];
+  dynamic?: [number,number];
+  hotwheel?: [number,number,number];
+}
+export interface EightBitDoSlotSummary {
+  tuning: DeviceTuning;
+  slot_index: number;
+  enabled: boolean;
+  stick_range: [number, number, number, number];
+  trigger_range: [number, number, number, number];
+  rumble: [number, number];
+  remaps: number[];
+  palette_rgb: number[] | null;
+  macro_count: number;
+}
+
+export interface EightBitDoProfileSummary {
+  format: EightBitDoFormat;
+  record_size: number;
+  active_slot: number;
+  slots: EightBitDoSlotSummary[];
+}
+
+export interface EightBitDoHidProbeReport {
+  connected: boolean;
+  model_id: ControllerModelId | null;
+  pid: number | null;
+  format: EightBitDoFormat | null;
+  interface_count: number;
+  native_supported: boolean;
+  firmware: string | null;
+  battery_pct: number | null;
+  led_theme: number | null;
+  summary: string;
+}
+
+export interface EightBitDoHidProfileReadout {
+  model_id: ControllerModelId | null;
+  pid: number;
+  format: EightBitDoFormat;
+  firmware: string | null;
+  battery_pct: number | null;
+  led_theme: number | null;
+  profile: EightBitDoProfileSummary;
+}
+
+export interface EightBitDoProfilePatch {
+  tuning?: DeviceTuning;
+  active_slot?: number | null;
+  slot_index: number;
+  stick_range?: [number, number, number, number] | null;
+  trigger_range?: [number, number, number, number] | null;
+  rumble?: [number, number] | null;
+  remaps?: [number, number][] | null;
+  palette_rgb?: number[] | null;
+  macro_v1?: {
+    bank: number;
+    trigger: number;
+    steps: [number, number, number][];
+  } | null;
+}
+
+export interface EightBitDoHidApplyReport {
+  hardware_written: boolean;
+  readback_verified: boolean;
+  chunks_written: number;
+  bytes_changed: number;
+  format: EightBitDoFormat;
+  profile: EightBitDoProfileSummary;
+  summary: string;
+}
+
 export interface LiveHardwareReport {
   xinput_slots: XInputSnapshot[];
   usb_links: DetectedUsbLink[];
@@ -1011,6 +1097,7 @@ export interface StudioApplyPayload {
   rgb_mode: string;
   rgb_brightness: number;
   rgb_speed: number;
+  skip_rgb_write?: boolean;
   macros: StudioMacroSlotInput[];
 }
 
@@ -1054,6 +1141,7 @@ export interface ReadBackVerification {
 }
 
 export interface PcModeConfigPayload {
+  g7_output_bits?: number;
   enabled: boolean;
   virtual_target: "Xbox 360" | "DualSense" | "XInput Standard";
   polling_hz: number;
@@ -1068,6 +1156,7 @@ export interface PcModeConfigPayload {
   socd_mode: "LastInputPriority" | "Neutral" | "FirstInputPriority";
   auto_profile_switch: boolean;
   hide_physical_pad: boolean;
+  linux_rumble?: boolean;
   gyro_to_mouse: boolean;
   gyro_activation: "LT Hold" | "Right-Stick Touch" | "Always On";
   gyro_sensitivity_pct: number;
@@ -1182,6 +1271,7 @@ export interface HapticsConfigPayload {
   stereo_cues?: boolean;
   menu_mute?: boolean;
   motor_roles?: [string, string, string, string];
+  pc_rumble_boost_pct?: number;
 }
 
 export interface DspAnalysis {
@@ -1241,6 +1331,8 @@ export interface CalibrationStatus {
 export interface TesterMetricsReport {
   slot_index: number;
   sample_count: number;
+  left_outer_samples?: number;
+  right_outer_samples?: number;
   left_circularity_error_pct: number;
   right_circularity_error_pct: number;
   left_center_deviation_pct: [number, number];
@@ -1288,6 +1380,7 @@ export interface CommunityItem {
 export interface PublicChatMessage {
   id: string;
   channel_id: string;
+  author_uid?: string | null;
   author: string;
   role_label: string;
   role_color: string;
@@ -1299,6 +1392,18 @@ export interface PublicChatMessage {
   reply_to_author: string | null;
   reply_to_snippet: string | null;
   reactions: Record<string, number>;
+}
+
+export interface CommunityItemComment {
+  id: string;
+  item_id: string;
+  author_uid?: string | null;
+  author: string;
+  role_label: string;
+  role_color: string;
+  badge_id: string;
+  body: string;
+  created_at: string;
 }
 
 export interface BadgeCatalogEntry {
@@ -1381,6 +1486,7 @@ export interface OverlayConfig {
   scale: number;
   tilt_3d_chassis: boolean;
   show_rear?: boolean;
+  show_stats?: boolean;
   default_position: OverlayPosition;
   per_game_positions: Record<string, OverlayPosition>;
 }
@@ -1621,6 +1727,7 @@ export function buildHapticsConfigPayload(
     stereo_cues: config.vibration.stereoCues,
     menu_mute: config.vibration.menuMute,
     motor_roles: config.vibration.motorRoles,
+    pc_rumble_boost_pct: config.vibration.pcRumbleBoostPct,
   };
 }
 
@@ -1648,6 +1755,7 @@ export function buildPcModeConfigPayload(
     snap_tap: config.pcMode.snapTap,
     socd_mode: config.pcMode.socdMode ?? "LastInputPriority",
     auto_profile_switch: config.pcMode.autoProfileSwitch,
+    linux_rumble: config.pcMode.linuxRumble ?? true,
     hide_physical_pad: extra?.hidePhysicalPad ?? config.pcMode.hidePhysicalPad ?? true,
     gyro_to_mouse: config.pcMode.gyroToMouse,
     gyro_activation: extra?.gyroActivation ?? "LT Hold",
@@ -1675,7 +1783,8 @@ export function buildPcModeConfigPayload(
     keyboard_bindings: config.pcMode.keyboardBindings ?? {},
     keyboard_modes: config.pcMode.keyboardModes ?? {},
     keyboard_turbo_hz: config.pcMode.keyboardTurboHz ?? {},
-    remaps: config.remaps ?? {},
+    g7_output_bits: config.pcMode.g7OutputBits,
+    remaps: { ...config.remaps, ...config.pcMode.x01Buttons },
     turbo_hz: config.turboHz ?? {},
     invert_y: config.invertY ?? false,
     swap_sticks: config.swapSticks ?? false,
@@ -1783,6 +1892,7 @@ export function buildStudioApplyPayload(config: StudioConfigState): StudioApplyP
     rgb_mode: config.rgb.mode,
     rgb_brightness: config.rgb.brightness,
     rgb_speed: config.rgb.speed,
+    skip_rgb_write: config.rgb.effect !== "none" && config.rgb.mode !== "Off",
     macros: (["M1", "M2", "M3", "M4", "M5", "M6"] as const).map((slotName) => {
       const settings = config.macroSettings[slotName];
       const steps = config.macros[slotName] ?? [];
@@ -2122,10 +2232,10 @@ const PREVIEW_CATALOG: ControllerCatalogEntry[] = [
     vendor: "Auto-Discovery",
     tagline: "Probes HOST_GUID and HOST_MENU Kind 1 to unlock supported pages safely",
     accent_hex: "#3D8BFF",
-    image_path: "/controllers/x20/front-full.webp",
-    rear_image_path: "/controllers/x20/rear-full.webp",
+    image_path: "/controllers/generic-pad.svg",
+    rear_image_path: "/controllers/generic-pad.svg",
     finishes: [
-      finish("native", "Standard", "/controllers/x20/front-full.webp", "/controllers/x20/rear-full.webp", "#94A3B8"),
+      finish("native", "Standard", "/controllers/generic-pad.svg", "/controllers/generic-pad.svg", "#94A3B8"),
     ],
     max_polling_hz: 250,
     has_screen: false,
@@ -2164,6 +2274,19 @@ const PREVIEW_CATALOG: ControllerCatalogEntry[] = [
       sticks: 3, triggers: 3, motors: 3, turbo: 0, macros: 0, changekey: 0, lighting: 0, engine: 0, nfc: 0, sensor: 0, raw_hex: "03030300000000000000",
     },
   },
+  {
+    id: "x01", name: "EasySMX X01", vendor:"EasySMX", accent_hex:"#E9B557",
+    tagline:"Wired XInput · PC Mode · Optional XUSB button reader",
+    image_path:"/controllers/x01/front-full.png",rear_image_path:"/controllers/x01/rear-full.png",
+    finishes:[
+      finish("native","Black","/controllers/x01/front-full.png","/controllers/x01/rear-full.png","#242428"),
+      finish("white","White","/controllers/x01/finishes/white/front-full.png","/controllers/x01/finishes/white/rear-full.png","#ECEBED"),
+    ],
+    max_polling_hz:1000,has_screen:false,has_rgb:false,has_gyro:false,has_trigger_haptics:false,motor_count:2,
+    macro_slots:[],native_supported:false,keylinker_capable:false,
+    default_capabilities:{sticks:3,triggers:3,motors:3,turbo:0,macros:0,changekey:0,lighting:0,engine:0,nfc:0,sensor:0,raw_hex:"03030300000000000000"},
+  },
+  ...previewModels(),
 ];
 
 const PREVIEW_PRESETS: DiscoveryPreset[] = [
@@ -2211,7 +2334,7 @@ function buildPreviewSlot(
   connection: ConnectionMode
 ): PlayerSlot {
   const entry = PREVIEW_CATALOG.find((c) => c.id === modelId) ?? PREVIEW_CATALOG[0];
-  const f0 = entry.finishes[0];
+  const f0 = entry.finishes[0] ?? {id:"pending",front_image:entry.image_path,rear_image:entry.rear_image_path};
   return {
     slot_index,
     model_id: modelId,
@@ -2285,7 +2408,7 @@ let previewState: AppState = {
   catalog_game_count: 0,
   demo_scenario: "LIVE INPUT",
   protocol_verified: true,
-  milestone: "V0.028",
+  milestone: "V0.029",
 };
 
 function decodeHexPreview(deviceName: string, rawHex: string): DiscoveryReport {
@@ -2418,6 +2541,7 @@ function loadPreviewIdentity(): IdentityVaultProfile | null {
 let previewIdentity: IdentityVaultProfile | null = loadPreviewIdentity();
 const previewCommunityItems: CommunityItem[] = [];
 const previewChatMsgs: PublicChatMessage[] = [];
+const previewItemComments: Record<string, CommunityItemComment[]> = {};
 let previewOnlineCount = 0;
 
 let previewWatchdogState: DisconnectWatchdogSnapshot = {
@@ -2469,7 +2593,15 @@ function resolveWorkerUrl(path?: string | null): string | null {
 const previewVotedKeys = new Set<string>();
 const previewInstalledKeys = new Set<string>();
 
+export interface LinuxInputStatus {
+  deck:boolean;gamescope:boolean;wayland:boolean;
+  device:null|{session:number;label:string;bus:number;vendor:number;product:number;model:ControllerModelId|null;
+    rumble:boolean;eligible:boolean;isolated:boolean;forwarding:boolean;paired_axes:boolean;triggers:boolean};
+}
 export const backend = {
+  async linuxInputStatus(slotIndex:number):Promise<LinuxInputStatus|null>{
+    return isTauriRuntime()?callTauri("linux_input_status",{slotIndex}):null;
+  },
   async getAppState(): Promise<AppState> {
     if (isTauriRuntime()) return callTauri("get_app_state");
     return structuredClone(previewState);
@@ -2674,6 +2806,77 @@ export const backend = {
       sample_menu_packet_hex: "50b9ce79cacbca",
       notes: "CRC-8 0xEB golden packet verified against KeyLinker wire format.",
     };
+  },
+
+  async x01Devices(): Promise<string[]> {
+    return isTauriRuntime() ? callTauri("x01_devices") : [];
+  },
+  async x01Bind(slotIndex:number,instance:string|null):Promise<void> {
+    if(!isTauriRuntime()) throw new Error("Open the desktop app to connect.");
+    return callTauri("x01_bind",{slotIndex,instance});
+  },
+  async x01Input(slotIndex:number): Promise<{instance:string|null;input:{pressed_buttons:string[]}|null}> {
+    return isTauriRuntime()?callTauri("x01_input",{slotIndex}):{instance:null,input:null};
+  },
+  async eightBitDoCandidate(slotIndex:number): Promise<ControllerModelId | null> {
+    if (!isTauriRuntime()) return null;
+    return callTauri("eightbitdo_candidate",{slotIndex});
+  },
+  async eightBitDoProbe(): Promise<{ model: ControllerModelId; pid: string; native_supported?: boolean }[]> {
+    return isTauriRuntime() ? callTauri("eightbitdo_probe") : [];
+  },
+
+  async eightBitDoHidProbe(): Promise<EightBitDoHidProbeReport> {
+    if (isTauriRuntime()) {
+      return callTauri("eightbitdo_hid_probe");
+    }
+    return {
+      connected: false,
+      model_id: null,
+      pid: null,
+      format: null,
+      interface_count: 0,
+      native_supported: false,
+      firmware: null,
+      battery_pct: null,
+      led_theme: null,
+      summary: "Connect an 8BitDo controller in the desktop app to probe native HID.",
+    };
+  },
+
+  async eightBitDoReadProfile(
+    modelId?: ControllerModelId | null,
+  ): Promise<EightBitDoHidProfileReadout> {
+    if (!isTauriRuntime()) {
+      throw new Error("Native 8BitDo HID readback requires the desktop application.");
+    }
+    return callTauri("eightbitdo_read_profile", { modelId: modelId ?? null });
+  },
+
+  async eightBitDoBluetooth(modelId:ControllerModelId,patch:EightBitDoProfilePatch|null):Promise<EightBitDoProfileSummary>{
+    return callTauri("eightbitdo_ble_profile",{modelId,patch});
+  },
+  async eightBitDoControl(modelId:ControllerModelId,action:string,motors:number[]):Promise<string>{
+    return callTauri("eightbitdo_control",{modelId,action,motors});
+  },
+  async eightBitDoPreview(modelId: ControllerModelId, patch: EightBitDoProfilePatch):Promise<EightBitDoProfileSummary> {
+    return callTauri("eightbitdo_preview_profile",{modelId,patch});
+  },
+  async eightBitDoWriteProfile(
+    modelId: ControllerModelId | null,
+    patch: EightBitDoProfilePatch,
+  ): Promise<EightBitDoHidApplyReport> {
+    if (!isTauriRuntime()) {
+      throw new Error("Native 8BitDo HID writes require the desktop application.");
+    }
+    return callTauri("eightbitdo_write_profile", { modelId, patch });
+  },
+
+  async eightBitDoSetLedTheme(theme: number): Promise<string> {
+    if (!isTauriRuntime()) {
+      throw new Error("Ultimate 2 LED theme control requires the desktop application.");
+    }
+    return callTauri("eightbitdo_set_led_theme", { theme });
   },
 
   async scanLiveHardware(): Promise<LiveHardwareReport> {
@@ -2999,18 +3202,10 @@ export const backend = {
 
   async runHardwareCalibration(slotIndex: number, action: string): Promise<TesterMetricsReport> {
     if (isTauriRuntime()) return callTauri("run_hardware_calibration", { slotIndex, action });
-    if (action === "sticks") {
-      previewTesterState.lastAction = "Stick centers calibrated (L drift 0.1%, R drift 0.1%)";
-    } else if (action === "triggers") {
-      previewTesterState.lastAction = "Triggers calibrated (LT 0%-100%, RT 0%-100%)";
-    } else if (action === "gyro") {
-      previewTesterState.gyroZeroed = true;
-      previewTesterState.lastAction = "6-axis IMU gyro zero-bias recentered";
-    } else if (action === "reset_tester") {
-      previewTesterState.sampleCount = 0;
-      previewTesterState.buckets = [0, 0, 0, 1];
-      previewTesterState.lastAction = "Tester session metrics reset";
-    }
+    if (action !== "reset_tester") throw new Error("Tester capture requires the desktop app.");
+    previewTesterState.sampleCount = 0;
+    previewTesterState.buckets = [0, 0, 0, 0];
+    previewTesterState.lastAction = "Tester session metrics reset";
     return structuredClone(buildPreviewTesterMetrics(slotIndex));
   },
 
@@ -3283,7 +3478,7 @@ export const backend = {
     };
     previewVotedKeys.add(`${accountId}:${created.id}`);
     previewCommunityItems.unshift(created);
-    return { ok: true, message: `Published '${created.title}' to ${kind} hub`, item: created };
+    return { ok: true, message: "Browser preview only. Use the desktop app to publish.", item: created };
   },
 
   async communityVoteItem(accountId: string, itemId: string): Promise<CommunityActionResult> {
@@ -3358,6 +3553,7 @@ export const backend = {
               return {
                 id: String(m.id ?? ""),
                 channel_id: String(m.channel ?? ch),
+                author_uid: typeof creator.uid === "string" ? creator.uid : typeof m.uid === "string" ? m.uid : null,
                 author: String(creator.handle ?? "Member"),
                 role_label: String(creator.roleTitle ?? "Member"),
                 role_color: String(creator.roleColor ?? "#93C5FD"),
@@ -3401,8 +3597,9 @@ export const backend = {
     const clean = body.trim();
     if (!clean) throw new Error("Chat message cannot be empty");
     previewChatMsgs.push({
-      id: `msg-${previewChatMsgs.length + 1}`,
+      id: `msg-${crypto.randomUUID()}`,
       channel_id: channelId || "general",
+      author_uid: previewIdentity?.uid ?? null,
       author: author.trim() || previewIdentity?.handle || "You",
       role_label: previewIdentity?.role_label ?? "Maker",
       role_color: "#60A5FA",
@@ -3420,12 +3617,99 @@ export const backend = {
     );
   },
 
+  async communityAdminVisible():Promise<boolean>{
+    return isTauriRuntime() ? callTauri<boolean>("community_admin_visible").catch(()=>false) : false;
+  },
+
+  async communityDeleteChat(messageId: string): Promise<void> {
+    if (isTauriRuntime()) return callTauri("community_delete_chat", { messageId });
+    // Preview messages never change the hosted Workshop.
+    const index = previewChatMsgs.findIndex(m => m.id === messageId);
+    if (index < 0) throw new Error("Open the desktop app to delete a public message.");
+    previewChatMsgs.splice(index, 1);
+  },
+
+  async communityListComments(itemId: string): Promise<CommunityItemComment[]> {
+    if (isTauriRuntime()) return callTauri("community_list_comments", { itemId });
+    const local = previewItemComments[itemId] ?? [];
+    try {
+      const res = await fetch(
+        `${BROWSER_COMMUNITY_FETCH_BASE}/api/community/comments?itemId=${encodeURIComponent(itemId)}`
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.comments)) {
+          const remote: CommunityItemComment[] = data.comments.map((c: Record<string, unknown>) => {
+            const creator = (c.creator ?? {}) as Record<string, unknown>;
+            return {
+              id: String(c.id ?? ""),
+              item_id: String(c.itemId ?? itemId),
+              author_uid: typeof creator.uid === "string" ? creator.uid : typeof c.uid === "string" ? c.uid : null,
+              author: String(creator.handle ?? "Member"),
+              role_label: String(creator.roleTitle ?? "Member"),
+              role_color: String(creator.roleColor ?? "#93C5FD"),
+              badge_id: mapBadgeId(typeof creator.equippedBadge === "string" ? creator.equippedBadge : ""),
+              body: String(c.body ?? ""),
+              created_at: String(c.createdAt ?? ""),
+            };
+          });
+          const seen = new Set(remote.map((c) => c.id));
+          return [...remote, ...local.filter((c) => !seen.has(c.id))];
+        }
+      }
+    } catch {
+      // Offline preview fallback
+    }
+    return structuredClone(local);
+  },
+
+  async communityAddComment(itemId: string, body: string): Promise<CommunityItemComment[]> {
+    if (isTauriRuntime()) return callTauri("community_add_comment", { itemId, body });
+    const clean = body.trim();
+    if (clean.length < 2) throw new Error("Comment must be at least 2 characters.");
+    const list = previewItemComments[itemId] ?? [];
+    list.push({
+      id: `cmt-${crypto.randomUUID()}`,
+      item_id: itemId,
+      author_uid: previewIdentity?.uid ?? null,
+      author: previewIdentity?.handle || "You",
+      role_label: previewIdentity?.role_label ?? "Maker",
+      role_color: "#60A5FA",
+      badge_id: "badge-og-v0026",
+      body: clean,
+      created_at: "Just now",
+    });
+    previewItemComments[itemId] = list;
+    return structuredClone(list);
+  },
+
+  async communityDeleteComment(commentId: string): Promise<void> {
+    if (isTauriRuntime()) return callTauri("community_delete_comment", { commentId });
+    for (const key of Object.keys(previewItemComments)) {
+      const idx = previewItemComments[key].findIndex((c) => c.id === commentId);
+      if (idx >= 0) {
+        previewItemComments[key].splice(idx, 1);
+        return;
+      }
+    }
+    throw new Error("Open the desktop app to delete a public comment.");
+  },
+
   async communityReactChat(messageId: string, emoji: string): Promise<PublicChatMessage> {
     if (isTauriRuntime()) return callTauri("community_react_chat", { messageId, emoji });
     const msg = previewChatMsgs.find((m) => m.id === messageId);
     if (!msg) throw new Error("Message not found");
     msg.reactions[emoji] = (msg.reactions[emoji] ?? 0) + 1;
     return structuredClone(msg);
+  },
+
+  async submitWallpaper(game:string,image:string):Promise<string>{
+    if(!isTauriRuntime())throw new Error("Open the desktop app to submit artwork.");
+    return callTauri("submit_wallpaper",{game,image});
+  },
+  async communityUpdatePicture(uid:string, png:number[]):Promise<IdentityVaultProfile>{
+    if(!isTauriRuntime()) throw new Error("Open Voltgeist on desktop to sync your picture.");
+    return callTauri("community_update_picture",{uid,png});
   },
 
   async communityEquipBadge(badgeId: string | null): Promise<IdentityVaultProfile> {
@@ -3511,10 +3795,10 @@ export const backend = {
       return callTauri("check_for_github_updates", { currentVersion: currentVersion ?? null });
     }
     return {
-      current_version: currentVersion ?? "0.028",
+      current_version: currentVersion ?? "0.029",
       available: null,
-      checked_url: "https://api.github.com/repos/AmjadAAYD/Voltgeist/releases?per_page=30",
-      status_message: `You have the newest version (V${currentVersion ?? "0.028"}).`,
+      checked_url: "https://api.github.com/repos/AmjadAAYD/voltgeist/releases?per_page=30",
+      status_message: `You have the newest version (V${currentVersion ?? "0.029"}).`,
       can_self_install: false,
     };
   },
@@ -4357,6 +4641,14 @@ export const backend = {
     }
   },
 
+  async videoDetails(channel:string,id:string):Promise<{title:string;seconds:number;summary:string}|null>{
+    return isTauriRuntime()?callTauri("official_video_details",{channel,id}):null;
+  },
+  async controllerFeed(channel: string): Promise<string> {
+    if (!isTauriRuntime()) return "";
+    return callTauri<string>("controller_feed", { channel });
+  },
+
   async fetchLatestNews(): Promise<NewsDispatchItem[]> {
     const officialDispatches: NewsDispatchItem[] = [
       {
@@ -4386,7 +4678,7 @@ export const backend = {
         subtitle: "Dedicated spatial Studio workbenches, Orbital Accessory Scan & in-app GitHub updates.",
         description:
           "Horizon Mode now ships with its own spatial Studio workbenches, 100-variant low-CPU ambient motion engine, custom quick context menu, Guide-button hold Control Center, and strict per-model hardware gating.",
-        published_at: "V0.028",
+        published_at: "V0.029",
         media_kind: "video",
         video_url: null,
         poster_accent: "#38BDF8",
@@ -4401,21 +4693,21 @@ export const backend = {
     ];
 
     try {
-      const resp = await fetch(`${BROWSER_COMMUNITY_FETCH_BASE}/api/community/announcements`, {
+      const resp = await fetch(`${BROWSER_COMMUNITY_FETCH_BASE}/api/community/news`, {
         method: "GET",
       });
       if (resp.ok) {
         const data = (await resp.json()) as {
-          announcements?: Array<Record<string, unknown>>;
+          posts?: Array<Record<string, unknown>>;
           items?: Array<Record<string, unknown>>;
         };
-        const rawList = Array.isArray(data.announcements)
-          ? data.announcements
+        const rawList = Array.isArray(data.posts)
+          ? data.posts
           : Array.isArray(data.items)
             ? data.items
             : [];
         const liveNews: NewsDispatchItem[] = rawList
-          .filter((a) => typeof a.title === "string" && a.title.trim().length > 0)
+          .filter((a) => a.published !== false && typeof a.title === "string" && a.title.trim().length > 0)
           .slice(0, 4)
           .map((a, idx) => ({
             id: String(a.id ?? `cf-news-${idx}`),
@@ -4434,7 +4726,7 @@ export const backend = {
             source: "cloudflare",
           }));
         if (liveNews.length > 0) {
-          return [...liveNews, ...officialDispatches];
+          return liveNews;
         }
       }
     } catch {
@@ -4849,6 +5141,12 @@ export const backend = {
     };
   },
 
+  async novaVibration(supernova:boolean,levels:number[]|null):Promise<number[]>{
+    return callTauri("nova_vibration",{supernova,levels});
+  },
+  async gamesirPreview(payload:GameSirFullApplyPayload):Promise<{bank:number,addr:number,data:number[]}[]>{
+    return callTauri("gamesir_preview_profile",{payload});
+  },
   async gamesirApplyFullConfig(payload: GameSirFullApplyPayload): Promise<GameSirHidApplyReport> {
     if (isTauriRuntime()) {
       return callTauri("gamesir_apply_full_config", { payload });
@@ -4974,8 +5272,24 @@ export const backend = {
     portOverride?: string | null
   ): Promise<ScreenUploadReport> {
     if (isTauriRuntime()) {
-      return callTauri("upload_screen_animation", {
-        frames,
+      const frameLen = frames[0]?.length ?? 0;
+      const totalBytes = frames.length * frameLen;
+      const packed = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const frame of frames) {
+        packed.set(frame, offset);
+        offset += frame.length;
+      }
+      const chunks: string[] = [];
+      const stride = 0x8000;
+      for (let i = 0; i < packed.length; i += stride) {
+        const slice = packed.subarray(i, Math.min(i + stride, packed.length));
+        chunks.push(String.fromCharCode(...slice));
+      }
+      const framesB64 = btoa(chunks.join(""));
+      return callTauri("upload_screen_animation_b64", {
+        framesB64,
+        frameCount: frames.length,
         delayMs,
         portOverride: portOverride ?? null,
       });
@@ -5055,18 +5369,10 @@ export const backend = {
     }
     const now = Math.floor(Date.now() / 1000);
     const aid = params.appid;
-    const previewAssets = [
-      {
-        url: aid ? `/game-icons/${aid}-hero.webp` : "/game-icons/730-hero.webp",
-        source_kind: "official_store" as WallpaperSourceKind,
-        label: "Official Library Key Art",
-      },
-      {
-        url: "/game-icons/1091500-hero.webp",
-        source_kind: "official_store" as WallpaperSourceKind,
-        label: "Official Store Backdrop",
-      },
-    ];
+    const previewAssets = aid ? [{
+      url: "/game-icons/"+aid+"-hero.webp",
+      source_kind:"bundled4k" as WallpaperSourceKind,label:"Included artwork"
+    }] : [];
     return {
       cache_key: aid ? `app:${aid}` : `title:${params.title.trim().toLowerCase()}`,
       appid: aid,
@@ -5090,9 +5396,12 @@ export const backend = {
     };
   },
 
-  async readCachedArtworkImage(url: string): Promise<string> {
+  async dashboardBackgrounds(titles:string[]):Promise<GameWallpaperItem[][]>{
+    return isTauriRuntime()?callTauri("dashboard_backgrounds",{titles}):titles.map(()=>[]);
+  },
+  async readCachedArtworkImage(url: string,cacheOnly=false): Promise<string> {
     if (isTauriRuntime()) {
-      return callTauri("read_cached_artwork_image", { url });
+      return callTauri("read_cached_artwork_image", { url,cacheOnly });
     }
     return url;
   },
@@ -5121,11 +5430,11 @@ export const backend = {
       return callTauri("get_game_db_status");
     }
     return {
-      launchbox_indexed_games: 0,
+      launchbox_indexed_games: 743,
       launchbox_last_synced_epoch: 0,
       builtin_catalog_games: 800,
-      total_known_games: 800,
-      active_providers: ["Steam Storefront", "LaunchBox GamesDB (Ready to Sync)"],
+      total_known_games: 743,
+      active_providers: ["Steam Storefront", "LaunchBox GamesDB (included)"],
       config: {
         enable_launchbox: true,
         enable_steam_store: true,
@@ -5238,7 +5547,7 @@ export const backend = {
       hidhide_installed: false,
       hidhide_in_upper_filters: false,
       bluetooth_filter_risk: false,
-      summary: "SendInput Mouse/Keyboard ready · Install ViGEmBus (BT-safe) for virtual Xbox 360 pad output.",
+      summary: linux ? "Check uinput access in the desktop app." : "SendInput Mouse/Keyboard ready · Install ViGEmBus (BT-safe) for virtual Xbox 360 pad output.",
     };
   },
 
@@ -5246,6 +5555,7 @@ export const backend = {
     if (isTauriRuntime()) {
       return callTauri("install_vigembus_driver");
     }
+    if (linux) throw new Error("Open Voltgeist on Linux to set up uinput.");
     return {
       ok: true,
       reboot_recommended: false,

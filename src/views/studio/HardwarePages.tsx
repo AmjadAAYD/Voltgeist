@@ -1,3 +1,7 @@
+import {drawPreview} from "../../lib/screenPreview";
+import {LiveSurface,liveScreen} from "../../components/LiveController";
+import {LinuxRouting} from "./LinuxRouting";
+import {linux} from "../../lib/platform";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   backend,
@@ -9,9 +13,9 @@ import {
 } from "../../bridge";
 import { playCue } from "../../audio";
 import { EcoLockOverlay } from "../../components/EcoLockOverlay";
-import { RgbStripsCanvas } from "../../components/RgbStripsCanvas";
+
 import {
-  drawScreenFrame,
+
   extractScreenAnimationRgbaFrames,
   loadScreenMedia,
   type DecodedScreenMedia,
@@ -129,7 +133,7 @@ export function RgbPage({ slot, config, variant, onChange, onToggleEco }: Hardwa
   const [hue, setHue] = useState(0);
   const [sat, setSat] = useState(1.0);
   const [val, setVal] = useState(1.0);
-  const [ambientSample, setAmbientSample] = useState<AmbientRgbSample | null>(null);
+  const [, setAmbientSample] = useState<AmbientRgbSample | null>(null);
   const [advancedMode, setAdvancedMode] = useState(false);
   const [targetRuleId, setTargetRuleId] = useState<string>("smooth-hue");
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -576,20 +580,8 @@ export function RgbPage({ slot, config, variant, onChange, onToggleEco }: Hardwa
           minHeight: 0,
         }}
       >
-        {/* Prominent Dual 18-Segment Optical LED Strips (NO controller icon!) */}
-        <RgbStripsCanvas
-          colorHex={rgb.colorHex}
-          brightness={rgb.brightness}
-          hardwareMode={rgb.mode}
-          effect={rgb.effect}
-          palette={rgb.palette}
-          ambientLeftRgb={ambientSample?.hex_left}
-          ambientRightRgb={ambientSample?.hex_right}
-          off={slot.eco_mode || rgb.mode === "Off" || rgb.brightness === 0}
-          height={216}
-        />
-
-        {/* Real Hardware Protocol Truth Banner */}
+        <LiveSurface only3D model={slot.model_id} finish={slot.finish_id}>{null}</LiveSurface>
+{/* Real Hardware Protocol Truth Banner */}
         <div
           className={subCls}
           style={{
@@ -700,11 +692,38 @@ export function RgbPage({ slot, config, variant, onChange, onToggleEco }: Hardwa
             type="button"
             onClick={() => {
               playCue("enter");
-              setStatusNote(
-                slot.model_id === "x20_pro"
-                  ? `Staged ${rgb.colorHex.toUpperCase()} (${rgb.brightness}%) for ${slot.display_name}.`
-                  : `Saved ${rgb.colorHex.toUpperCase()} (${rgb.brightness}%) to local draft (native BLE RGB requires X20 Pro).`
-              );
+              if (slot.eco_mode) {
+                setStatusNote("Disable Eco Saver before applying RGB lighting.");
+                return;
+              }
+              if (!slot.connected) {
+                setStatusNote(`Saved ${rgb.colorHex.toUpperCase()} (${rgb.brightness}%) to local draft (controller offline).`);
+                return;
+              }
+              if (rgb.effect !== "none" && rgb.mode !== "Off") {
+                setStatusNote(`Starting live RGB effect "${rgb.effect.replace(/_/g, " ")}"...`);
+                void backend
+                  .bleStartRgbEffect({
+                    effect: rgb.effect,
+                    color_hex: rgb.colorHex,
+                    palette: rgb.palette,
+                    brightness: rgb.brightness,
+                    speed: rgb.speed,
+                    write_cap_hz: rgb.writeCap,
+                    idle_timeout_sec: rgb.idleTimeoutSec,
+                    audio_style: rgb.audioStyle,
+                    audio_sensitivity: rgb.audioSensitivity,
+                    beat_flash_boost: rgb.beatFlashBoost,
+                  })
+                  .then((msg) => setStatusNote(msg))
+                  .catch((e) => setStatusNote(e instanceof Error ? e.message : String(e)));
+              } else {
+                setStatusNote(`Applying ${rgb.mode} ${rgb.colorHex.toUpperCase()} (${rgb.brightness}%)...`);
+                void backend
+                  .bleApplyLightingFast(rgb.colorHex, rgb.mode, rgb.brightness)
+                  .then((rep) => setStatusNote(rep.summary))
+                  .catch((e) => setStatusNote(e instanceof Error ? e.message : String(e)));
+              }
             }}
             className="x20-btn-primary"
             style={{ height: 42, borderRadius: 11, fontSize: 14, fontWeight: 700, marginTop: 2 }}
@@ -731,7 +750,7 @@ export function ScreenPage({ slot, config, variant, onChange, onToggleEco }: Har
   const bezelCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [loadedMedia, setLoadedMedia] = useState<DecodedScreenMedia | null>(null);
   const [probeRes, setProbeRes] = useState<ScreenComProbeResult | null>(null);
-  const [animateOn, setAnimateOn] = useState(true);
+  const animateOn=config.screen.animated && (!loadedMedia||loadedMedia.frames.length>1);
   const [previewShell, setPreviewShell] = useState<"white" | "black">("white");
   const [flashNote, setFlashNote] = useState<string | null>(null);
   const [uploadingScreen, setUploadingScreen] = useState(false);
@@ -791,118 +810,20 @@ export function ScreenPage({ slot, config, variant, onChange, onToggleEco }: Har
 
   useEffect(() => {
     let raf = 0;
-    let frameIdx = 0;
-    let lastFrameAt = performance.now();
-
-    const render = (now: number) => {
-      const cv = canvasRef.current;
-      if (cv) {
-        const ctx = cv.getContext("2d");
-        if (ctx) {
-          const t = animateOn ? now * 0.002 * (scr.fps / 12) : 0;
-
-          if (loadedMedia && loadedMedia.frames.length > 0) {
-            if (animateOn && loadedMedia.frames.length > 1) {
-              const cur = loadedMedia.frames[frameIdx % loadedMedia.frames.length];
-              const targetDelay = Math.max(20, cur.delayMs || loadedMedia.defaultDelayMs);
-              if (now - lastFrameAt >= targetDelay) {
-                frameIdx = (frameIdx + 1) % loadedMedia.frames.length;
-                lastFrameAt = now;
-              }
-            } else {
-              frameIdx = 0;
-            }
-            drawScreenFrame(ctx, loadedMedia.frames[frameIdx % loadedMedia.frames.length], {
-              fitMode: scr.fitMode,
-              rotationDeg: scr.rotationDeg,
-              zoom: scr.zoom,
-              panX: scr.panX,
-              panY: scr.panY,
-              brightness: scr.brightness,
-              contrast: scr.contrast,
-            });
-          } else {
-            ctx.save();
-            ctx.fillStyle = "#040812";
-            ctx.fillRect(0, 0, 160, 80);
-            const acc = scr.accentHex || "#38BDF8";
-            if (scr.template === "cyber_horizon") {
-              const g = ctx.createLinearGradient(0, 0, 0, 80);
-              g.addColorStop(0, "#0A0F2C");
-              g.addColorStop(0.55, "#1E1B4B");
-              g.addColorStop(1, "#030612");
-              ctx.fillStyle = g;
-              ctx.fillRect(0, 0, 160, 80);
-              ctx.strokeStyle = acc;
-              ctx.lineWidth = 1;
-              for (let y = 44; y < 80; y += 7) {
-                const off = (t * 14) % 7;
-                ctx.beginPath();
-                ctx.moveTo(0, y + off);
-                ctx.lineTo(160, y + off);
-                ctx.stroke();
-              }
-            } else if (scr.template === "pulse_wave") {
-              ctx.strokeStyle = acc;
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              for (let x = 0; x < 160; x += 2) {
-                const y = 40 + Math.sin(x * 0.09 + t * 2.5) * 18 * Math.sin(x * 0.02);
-                if (x === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-              ctx.stroke();
-            } else if (scr.template === "studio_ring") {
-              ctx.strokeStyle = acc;
-              ctx.lineWidth = 2.5;
-              ctx.beginPath();
-              ctx.arc(80, 40, 24 + Math.sin(t) * 3, t, t + Math.PI * 1.45);
-              ctx.stroke();
-            } else if (scr.template === "starfield_warp") {
-              ctx.fillStyle = "#FFFFFF";
-              for (let i = 0; i < 28; i++) {
-                const a = i * 2.39996;
-                const d = (i * 7 + t * 28) % 80;
-                ctx.fillRect(80 + Math.cos(a) * d, 40 + Math.sin(a) * d * 0.55, 2, 2);
-              }
-            } else if (scr.template === "plasma_halo") {
-              const rad = ctx.createRadialGradient(80 + Math.cos(t) * 20, 40, 4, 80, 40, 74);
-              rad.addColorStop(0, acc);
-              rad.addColorStop(0.55, "#4F46E5");
-              rad.addColorStop(1, "#040812");
-              ctx.fillStyle = rad;
-              ctx.fillRect(0, 0, 160, 80);
-            } else {
-              const rad = ctx.createLinearGradient(0, 0, 160, 80);
-              rad.addColorStop(0, "#0F1D3A");
-              rad.addColorStop(1, "#050A18");
-              ctx.fillStyle = rad;
-              ctx.fillRect(0, 0, 160, 80);
-              ctx.strokeStyle = acc;
-              ctx.strokeRect(4, 4, 152, 72);
-            }
-
-            ctx.fillStyle = "#FFFFFF";
-            ctx.font = "bold 14px sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(scr.labelText || "X20 PRO", 80, 44);
-            ctx.restore();
-          }
-
-          // Mirror live canvas directly onto the physical X20 Pro screen bezel preview!
-          const bezel = bezelCanvasRef.current;
-          if (bezel) {
-            const bctx = bezel.getContext("2d");
-            if (bctx) {
-              bctx.drawImage(cv, 0, 0, 160, 80);
-            }
-          }
-        }
-      }
-      raf = requestAnimationFrame(render);
+    const state={frameIdx:0,lastFrameAt:performance.now()};
+    let last=-Infinity;
+    const render=(now:number)=>{
+      if(animateOn)raf=requestAnimationFrame(render);
+      if(document.hidden||now-last<1000/(scr.fps||12))return;
+      const cv=canvasRef.current,ctx=cv?.getContext("2d");
+      if(!cv||!ctx)return;
+      drawPreview(ctx,scr,loadedMedia,animateOn,now,state);
+      liveScreen(cv,slot.slot_index);
+      bezelCanvasRef.current?.getContext("2d")?.drawImage(cv,0,0,160,80);
+      last=now;
     };
-    raf = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(raf);
+    render(performance.now());
+    return ()=>cancelAnimationFrame(raf);
   }, [scr, loadedMedia, animateOn]);
 
   function handleFilePick(e: ChangeEvent<HTMLInputElement>) {
@@ -1097,7 +1018,7 @@ export function ScreenPage({ slot, config, variant, onChange, onToggleEco }: Har
                 key={t.id}
                 type="button"
                 onClick={() => {
-                  patchScr({ template: t.id, customImageUrl: null, mode: "Telemetry Card" });
+                  patchScr({ template: t.id, animated:true, customImageUrl: null, mode: "Telemetry Card" });
                 }}
                 className={scr.template === t.id && !loadedMedia ? activeChipCls : chipCls}
                 style={{ height: 30, fontSize: 11.5 }}
@@ -1166,7 +1087,7 @@ export function ScreenPage({ slot, config, variant, onChange, onToggleEco }: Har
         {/* Animation + Upload to Screen CTA (NO Simulate button!) */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: 12 }}>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 7, cursor: "pointer" }}>
-            <input type="checkbox" checked={animateOn} onChange={(e) => setAnimateOn(e.target.checked)} />
+            <input type="checkbox" disabled={!!loadedMedia&&!loadedMedia.isAnimated} checked={animateOn} onChange={(e) => patchScr({animated:e.target.checked})} />
             <span>Animation ({scr.fps} fps)</span>
           </label>
           <span style={{ fontSize: 11, color: "#93B4E8", fontFamily: "monospace" }}>
@@ -1518,10 +1439,10 @@ export function PcModePage({ slot, config, variant, onChange }: HardwarePageProp
           <div className={subCls} style={{ padding: 12, borderRadius: 14, display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: driverHealth?.vigembus_installed ? "#6EE7B7" : "#93C5FD" }}>
-                ViGEmBus 1.22.0 ({driverHealth?.vigembus_installed ? "Ready" : "Optional"})
+                {linux ? "Linux uinput" : "ViGEmBus 1.22.0"} ({driverHealth?.vigembus_installed ? "Ready" : "Optional"})
               </div>
               <div style={{ fontSize: 11, color: "rgba(255,255,255,0.68)" }}>
-                SHA-256 verified WHQL virtual Xbox 360 bus. Never modifies Bluetooth drivers.
+                {linux ? driverHealth?.summary : "SHA-256 verified WHQL virtual Xbox 360 bus. Never modifies Bluetooth drivers."}
               </div>
               <button
                 type="button"
@@ -1534,10 +1455,28 @@ export function PcModePage({ slot, config, variant, onChange }: HardwarePageProp
                   ? "Installing..."
                   : driverHealth?.vigembus_installed
                     ? "Installed"
-                    : "Install ViGEmBus (BT-Safe)"}
+                    : linux ? "Set up uinput" : "Install ViGEmBus (BT-Safe)"}
               </button>
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {linux ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#93C5FD" }}>
+                  Linux Rules &amp; BlueZ
+                </div>
+                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.72)", lineHeight: 1.45 }}>
+                  Choose Voltgeist Virtual Gamepad in your game. Use uinput for desktop bindings.
+                </div>
+                <button
+                  type="button"
+                  disabled={driverBusy !== null}
+                  onClick={() => void handleRepairBluetooth()}
+                  className={chipCls}
+                  style={{ height: 28, padding: "0 10px", fontSize: 11, alignSelf: "flex-start" }}
+                >
+                  {driverBusy === "repair" ? "Reloading..." : "Reload udev & BlueZ"}
+                </button>
+              </div>
+            ) : <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <div style={{ fontSize: 12, fontWeight: 700, color: driverHealth?.bluetooth_filter_risk ? "#FDA4AF" : "#6EE7B7" }}>
                 {driverHealth?.bluetooth_filter_risk ? "HidHide Filter Detected" : "Bluetooth Stack Clean"}
               </div>
@@ -1553,14 +1492,15 @@ export function PcModePage({ slot, config, variant, onChange }: HardwarePageProp
               >
                 {driverBusy === "repair" ? "Repairing..." : "Repair Bluetooth / HidHide"}
               </button>
-            </div>
+            </div>}
           </div>
 
+          {linux && <LinuxRouting slot={slot.slot_index} pc={pc} patch={patchPc}/>}
           <div className={subCls} style={{ padding: 12, borderRadius: 14, display: "flex", flexDirection: "column", gap: 9 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
               <span style={{ fontSize: 12, fontWeight: 700, color: "#FFFFFF" }}>Virtual Pad Output</span>
               <div style={{ display: "flex", gap: 6 }}>
-                {(
+                {linux ? <strong style={{fontSize:12}}>Voltgeist Virtual Gamepad</strong> : (
                   [
                     { id: "Xbox 360", label: "Xbox 360" },
                     { id: "XInput Standard", label: "XInput Standard" },
@@ -1609,7 +1549,7 @@ export function PcModePage({ slot, config, variant, onChange }: HardwarePageProp
               ))}
             </div>
             <div style={{ fontSize: 11, color: "#9BB0CC", lineHeight: 1.4 }}>
-              Hardware note: XInput &amp; 2.4 GHz receivers cannot read physical rear paddles (M1-M6) as separate PC buttons. Program onboard M1-M6 sequences in Macros over BLE, or assign PC Mode macro triggers to standard pad buttons.
+              {linux ? "Use Input check to see which controls the Linux driver exposes. Independent rear inputs depend on the device and connection mode." : <>Hardware note: XInput &amp; 2.4 GHz receivers cannot read physical rear paddles (M1-M6) as separate PC buttons. Program onboard M1-M6 sequences in Macros over BLE, or assign PC Mode macro triggers to standard pad buttons.</>}
             </div>
           </div>
 
@@ -1670,21 +1610,15 @@ export function PcModePage({ slot, config, variant, onChange }: HardwarePageProp
       <section className={`${cardCls} scroll-clean`} style={{ borderRadius: 18, padding: "14px 18px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 11, overflowY: "auto" }}>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div style={{ fontSize: 14.5, fontWeight: 700, color: "#FFFFFF" }}>Competitive &amp; Safety Modifiers</div>
+            <p style={{ fontSize: 12, margin: 0, lineHeight: 1.45, color: "#ccd1da" }}>{linux?"If inputs repeat, check isolation above and disable Steam Input for this game.":"Games can see both controllers. If inputs repeat, select only the virtual Xbox controller in the game."}</p>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             {[
               { key: "snapTap" as const, label: "SOCD / Snap Tap", sub: "Last-input directional clean", val: pc.snapTap },
               { key: "rapidTrigger" as const, label: "Rapid-Trigger LT/RT", sub: "Dynamic instant re-actuation", val: pc.rapidTrigger },
-              { key: "autoProfileSwitch" as const, label: "Per-Game Auto-Switch", sub: "Detects active game window", val: pc.autoProfileSwitch },
-              { key: "hidePhysicalPad" as const, label: "HidHide Cloaking", sub: "Avoids double controller input", val: pc.hidePhysicalPad },
               ...(slot.has_gyro
                 ? [{ key: "gyroToMouse" as const, label: "Gyro-to-Mouse", sub: "6-axis IMU aim", val: pc.gyroToMouse }]
                 : []),
-              { key: "coPilotMirror" as const, label: "Co-Pilot Mirror", sub: "Merge P1 + P2 inputs", val: pc.coPilotMirror },
-              { key: "autoPauseOnDisconnect" as const, label: "Auto-Pause on Drop", sub: "Zero stuck buttons on BLE drop", val: pc.autoPauseOnDisconnect },
-              { key: "tournamentMode" as const, label: "Tournament (Ctrl+Alt+T)", sub: "Disable macros & turbo instantly", val: pc.tournamentMode },
-              { key: "obsOverlay" as const, label: "OBS Overlay (Ctrl+Alt+O)", sub: "Transparent live pad HUD", val: pc.obsOverlay },
-              { key: "radialWheel" as const, label: "Radial Wheel (View+LB)", sub: "8-slot quick macro/app pie", val: pc.radialWheel },
             ].map((item) => (
               <button
                 key={item.key}

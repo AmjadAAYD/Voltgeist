@@ -22,9 +22,10 @@ export function ModelPickerModal({
   onAssign,
   onClose,
 }: ModelPickerModalProps) {
-  const [brandTab, setBrandTab] = useState<"easysmx" | "gamesir">("easysmx");
+  const family = (id:ControllerModelId)=>id.startsWith("eightbitdo_")?"eightbitdo":isGameSirModel(id)?"gamesir":id==="generic_xinput"?"xbox":"easysmx";
+  const [brandTab, setBrandTab] = useState<"easysmx" | "gamesir" | "eightbitdo" | "xbox">("easysmx");
   const filteredCatalog = catalog.filter((c) =>
-    brandTab === "gamesir" ? isGameSirModel(c.id) : !isGameSirModel(c.id)
+    brandTab === family(c.id)
   );
   const [selectedId, setSelectedId] = useState<ControllerModelId>(
     filteredCatalog[0]?.id ?? catalog[0]?.id ?? "x20_pro"
@@ -90,7 +91,7 @@ export function ModelPickerModal({
         </div>
 
         <div style={{ display: "flex", gap: 8 }}>
-          {(["easysmx", "gamesir"] as const).map((b) => {
+          {(["easysmx", "gamesir", "eightbitdo", "xbox"] as const).map((b) => {
             const active = brandTab === b;
             return (
               <button
@@ -98,18 +99,18 @@ export function ModelPickerModal({
                 type="button"
                 onClick={() => {
                   setBrandTab(b);
-                  const first = catalog.find((c) => (b === "gamesir" ? isGameSirModel(c.id) : !isGameSirModel(c.id)));
+                  const first = catalog.find((c) => family(c.id)===b);
                   if (first) setSelectedId(first.id);
                 }}
                 className={active ? "x20-btn-primary x20-btn-sm" : "x20-btn x20-btn-sm"}
                 style={{ height: 32, padding: "0 14px", fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 8 }}
               >
-                <img
-                  src={b === "gamesir" ? "/brands/gamesir-logo.png" : "/brands/easysmx-logo.png"}
+                {b!=="xbox" && <img
+                  src={b==="eightbitdo"?"/brands/8bitdo-logo.png":b === "gamesir" ? "/brands/gamesir-logo.png" : "/brands/easysmx-logo.png"}
                   alt={b}
                   style={{ height: 14, width: "auto", objectFit: "contain" }}
-                />
-                <span>{b === "gamesir" ? "GameSir" : "EasySMX"}</span>
+                />}
+                <span>{b==="eightbitdo"?"8BitDo":b==="xbox"?"Xbox":b === "gamesir" ? "GameSir" : "EasySMX"}</span>
               </button>
             );
           })}

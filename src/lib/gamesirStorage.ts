@@ -43,7 +43,7 @@ export interface GameSirCalibrationRecord {
   rxOffset: number;
   ryOffset: number;
   preErrorPct: number;
-  postErrorPct: number;
+  postErrorPct: number | null;
   calibratedAt: string | null;
 }
 
@@ -111,7 +111,8 @@ export interface GameSirWorkspaceState {
   swapHomeProfileLed: boolean;
   dockSettings: GameSirDockSettings;
   triggerSync: GameSirTriggerSyncFlags;
-  stickResolutionShared: 10 | 11 | 12;
+  stickResolutionShared: 8 | 9 | 10 | 11 | 12;
+  resolutionByBank?: Partial<Record<GameSirBankNumber,8|9|10|11|12>>;
   stickResolutionLeft: 10 | 11 | 12;
   stickResolutionRight: 10 | 11 | 12;
   stickSensitivityLeft: number;
@@ -180,25 +181,24 @@ export const GAMESIR_KEYCODES: { code: number; label: string; group: string }[] 
   { code: 24, label: "L-Stick Right", group: "Stick Macro" },
   { code: 44, label: "L-Stick Up-Left", group: "Stick Macro" },
   { code: 45, label: "L-Stick Up-Right", group: "Stick Macro" },
-  { code: 200, label: "Mouse Left Click", group: "Mouse" },
-  { code: 201, label: "Mouse Right Click", group: "Mouse" },
-  { code: 202, label: "Mouse Middle Click", group: "Mouse" },
-  { code: 203, label: "Mouse Scroll Up", group: "Mouse" },
-  { code: 204, label: "Mouse Scroll Down", group: "Mouse" },
-  { code: 72, label: "Key W", group: "Keyboard" },
-  { code: 50, label: "Key A", group: "Keyboard" },
-  { code: 68, label: "Key S", group: "Keyboard" },
-  { code: 53, label: "Key D", group: "Keyboard" },
-  { code: 54, label: "Key E", group: "Keyboard" },
-  { code: 55, label: "Key F", group: "Keyboard" },
-  { code: 67, label: "Key R", group: "Keyboard" },
-  { code: 91, label: "Space", group: "Keyboard" },
-  { code: 87, label: "Enter", group: "Keyboard" },
-  { code: 88, label: "Escape", group: "Keyboard" },
-  { code: 90, label: "Tab", group: "Keyboard" },
-  { code: 193, label: "Left Shift", group: "Keyboard" },
-  { code: 192, label: "Left Ctrl", group: "Keyboard" },
-  { code: 194, label: "Left Alt", group: "Keyboard" },
+  { code: 0xC8, label: "Mouse Left Click", group: "Mouse" },
+  { code: 0xC9, label: "Mouse Middle Click", group: "Mouse" },
+  { code: 0xCA, label: "Mouse Right Click", group: "Mouse" },
+  { code: 0xCB, label: "Mouse 4", group: "Mouse" },
+  { code: 0xCC, label: "Mouse 5", group: "Mouse" },
+  { code: 0xCD, label: "Mouse Scroll Up", group: "Mouse" },
+  { code: 0xCE, label: "Mouse Scroll Down", group: "Mouse" },
+  ...[
+    "Escape", ...Array.from({length:12},(_,i)=>"F"+(i+1)),
+    ..."`1234567890-=", "Backspace", "Tab", ..."QWERTYUIOP[]\\",
+    "Caps Lock", ..."ASDFGHJKL;'", "Enter", "Left Shift", ..."ZXCVBNM,./", "Right Shift",
+    "Left Ctrl","Win Key","Left Alt","Space","Right Alt","Right Ctrl",
+    "Insert","Home","Page Up","Delete","End","Page Down","Up","Down","Left","Right",
+    "Num Lock","Num /","Num *","Num -","Num +","Num .","Num Enter",
+    ...Array.from({length:10},(_,i)=>"Num "+i),
+  ].map((key,i)=>({code:0x32+i,label:/^[A-Z0-9]$/.test(key)?"Key "+key:key,
+    group:i<72?"Keyboard":i<82?"Navigation":"Numpad"})),
+  { code: 150, label: "Media Stop", group: "Media" },
   { code: 149, label: "Media Play/Pause", group: "Media" },
   { code: 151, label: "Media Next", group: "Media" },
   { code: 152, label: "Media Previous", group: "Media" },
@@ -491,7 +491,7 @@ export function maxPollingForGameSir(modelId: string): number {
 export function createDefaultWorkspace(modelId: string): GameSirWorkspaceState {
   const spec = getGameSirModelSpec(modelId);
   const maxHz = maxPollingForGameSir(modelId);
-  const b1 = createDefaultGameSirProfile("Bank 1 · Esports", maxHz);
+  const b1 = createDefaultGameSirProfile("Esports", maxHz);
   const b2 = createDefaultGameSirProfile("Apex Linear 4-3", maxHz);
   b2.right_stick.deadzone.start = 2;
   b2.lt.hair_trigger = { enabled: true, mode: 1, start: 5, end: 95 };
@@ -627,7 +627,14 @@ function hwStorageKey(modelId: string): string {
 }
 
 function studioStorageKey(modelId: string): string {
+  if (modelId === "x01") return "voltgeist.easysmx.studio.v1.x01";
+  if (!modelId.startsWith("gamesir_")) return "voltgeist.studio.v4." + modelId;
   return `voltgeist.gamesir.studio.v3.${modelId}`;
+}
+
+export function bankDepth(ws:GameSirWorkspaceState,bank:GameSirBankNumber=ws.activeBank):GameSirWorkspaceState["stickResolutionShared"] {
+  const value=ws.resolutionByBank?.[bank] ?? ws.stickResolutionShared;
+  return [8,9,10,11,12].includes(value) ? value : 12;
 }
 
 export function loadGameSirWorkspace(modelId: string): GameSirWorkspaceState {
@@ -639,6 +646,8 @@ export function loadGameSirWorkspace(modelId: string): GameSirWorkspaceState {
     return {
       ...def,
       ...parsed,
+      stickResolutionShared: parsed.stickResolutionShared && [8,9,10,11,12].includes(parsed.stickResolutionShared)
+        ? parsed.stickResolutionShared : def.stickResolutionShared,
       banks: { ...def.banks, ...(parsed.banks ?? {}) },
       extraPaddles: { ...def.extraPaddles, ...(parsed.extraPaddles ?? {}) },
       lightProfile: parsed.lightProfile ? { ...def.lightProfile, ...parsed.lightProfile } : def.lightProfile,
@@ -655,15 +664,16 @@ export function loadGameSirWorkspace(modelId: string): GameSirWorkspaceState {
   }
 }
 
-export function saveGameSirWorkspace(modelId: string, state: GameSirWorkspaceState): void {
+export function saveGameSirWorkspace(modelId: string, state: GameSirWorkspaceState): boolean {
   try {
     localStorage.setItem(hwStorageKey(modelId), JSON.stringify(state));
+    return true;
   } catch {
-    // ignore storage quota
+    return false;
   }
 }
 
-export function loadGameSirStudioConfig(modelId: string): StudioConfigState {
+export function loadGameSirStudioConfig(modelId: string, legacy?: StudioConfigState): StudioConfigState {
   try {
     const raw = localStorage.getItem(studioStorageKey(modelId));
     if (raw) {
@@ -671,6 +681,9 @@ export function loadGameSirStudioConfig(modelId: string): StudioConfigState {
     }
   } catch {
     // ignore
+  }
+  if (legacy && !modelId.startsWith("gamesir_") && !modelId.startsWith("eightbitdo_") && modelId !== "x01") {
+    return sanitizeStudioConfig(legacy);
   }
   const base = createDefaultStudioConfig();
   const spec = getGameSirModelSpec(modelId);
@@ -682,11 +695,12 @@ export function loadGameSirStudioConfig(modelId: string): StudioConfigState {
   return base;
 }
 
-export function saveGameSirStudioConfig(modelId: string, config: StudioConfigState): void {
+export function saveGameSirStudioConfig(modelId: string, config: StudioConfigState): boolean {
   try {
     localStorage.setItem(studioStorageKey(modelId), JSON.stringify(config));
+    return true;
   } catch {
-    // ignore storage quota
+    return false;
   }
 }
 
@@ -719,11 +733,22 @@ function keycodeFromLabel(label: string): number {
     a: 9, b: 10, x: 11, y: 12,
     home: 13, view: 14, back: 14, menu: 15, start: 15, capture: 16, share: 16,
     l4: 17, r4: 18, lt: 19, l2: 19, rt: 20, r2: 20,
-    l5: 31, r5: 32,
+    l5: 0x1f, r5: 0x20, c1: 0x1f, c2: 0x20, c3: 0x21, c4: 0x22,
+    t1: 0x23, t2: 0x24, t3: 0x25,
+    esc: 0x32, escape: 0x32, tab: 0x4d, q: 0x4e, w: 0x4f, e: 0x50, r: 0x51,
+    "key a": 0x5c, s: 0x5d, d: 0x5e, f: 0x5f, enter: 0x67,
+    "left shift": 0x68, lshift: 0x68, "left ctrl": 0x74, lctrl: 0x74,
+    "left alt": 0x76, lalt: 0x76, space: 0x77,
+    "left click": 0xc8, "mouse left": 0xc8, "middle click": 0xc9, "mouse middle": 0xc9,
+    "right click": 0xca, "mouse right": 0xca, "mouse 4": 0xcb, "mouse 5": 0xcc,
+    "scroll up": 0xcd, "scroll down": 0xce,
   };
   return map[norm] ?? 0;
 }
 
+function controllerNodes(c:StudioConfigState["curves"]["lt"]){
+ return c.splineNodes?.length>4?c.splineNodes.map(p=>({x:p.x>1?p.x/100:p.x,y:p.y>1?p.y/100:p.y})):[{x:0,y:0},{x:c.p1x/100,y:c.p1y/100},{x:c.p2x/100,y:c.p2y/100},{x:1,y:1}];
+}
 function sampleStudioCurvePoints(
   nodes: { x: number; y: number }[],
   npts: number
@@ -767,7 +792,8 @@ function convertStudioMacroSteps(steps: StudioConfigState["macros"][MacroSlotId]
 }
 
 function toMotionWrite(b: GameSirMotionBlockState): GameSirMotionWrite {
-  const xaxisCode = b.xaxisMode === "yaw" ? 1 : b.xaxisMode === "roll" ? 2 : 3;
+  // Verified Deadband motion.py XAXIS_MODES: Both = 0x01, Yaw = 0x02, Roll = 0x03.
+  const xaxisCode = b.xaxisMode === "yaw" ? 2 : b.xaxisMode === "roll" ? 3 : 1;
   return {
     activation: b.activation,
     act_keys: [b.actButtons[0] ?? 0, b.actButtons[1] ?? 0, b.actButtons[2] ?? 0],
@@ -814,17 +840,47 @@ export function buildGameSirFullApplyPayload(
     }
   });
 
-  // Merge turbo from BOTH studioConfig.turboHz AND GameSir hardware button slots
+  // Merge turbo from BOTH studioConfig.turboHz AND GameSir hardware button slots.
+  // Explicitly send 0 Hz when disabled so hardware turbo clears cleanly on flash.
   const turboMap = new Map<string, number>();
   for (const [src, hz] of Object.entries(studioConfig.turboHz)) {
-    if (hz > 0) turboMap.set(src, Math.min(30, Math.round(hz)));
+    turboMap.set(src, Math.max(0, Math.min(30, Math.round(hz || 0))));
   }
+  const continuousTrigger: [string, boolean][] = [];
   GAMESIR_BUTTON_NAMES.forEach((btnName, idx) => {
     const bm = activeBank.buttons[idx];
-    if (bm && bm.turbo_enabled && bm.turbo_speed > 0) {
-      turboMap.set(btnName, Math.min(30, Math.round(bm.turbo_speed)));
+    if (bm) {
+      if (bm.turbo_enabled && bm.turbo_speed > 0) {
+        turboMap.set(btnName, Math.min(30, Math.round(bm.turbo_speed)));
+      } else if (!turboMap.has(btnName)) {
+        turboMap.set(btnName, 0);
+      }
+      continuousTrigger.push([btnName, Boolean(bm.toggle)]);
     }
   });
+  if (activeBank.l4.mapping.map_enabled && activeBank.l4.mapping.map_to[0] > 0) {
+    remapMap.set("L4", [
+      activeBank.l4.mapping.map_to[0],
+      activeBank.l4.mapping.map_to[1] ?? 0,
+      activeBank.l4.mapping.map_to[2] ?? 0,
+    ]);
+  }
+  if (activeBank.r4.mapping.map_enabled && activeBank.r4.mapping.map_to[0] > 0) {
+    remapMap.set("R4", [
+      activeBank.r4.mapping.map_to[0],
+      activeBank.r4.mapping.map_to[1] ?? 0,
+      activeBank.r4.mapping.map_to[2] ?? 0,
+    ]);
+  }
+  for (const [slotName, bb] of Object.entries(ws.extraPaddles)) {
+    if (bb?.mapping?.map_enabled && bb.mapping.map_to[0] > 0) {
+      remapMap.set(slotName, [
+        bb.mapping.map_to[0],
+        bb.mapping.map_to[1] ?? 0,
+        bb.mapping.map_to[2] ?? 0,
+      ]);
+    }
+  }
 
   // Merge hardware macros across ALL extra buttons supported by this model
   const slotNames = spec?.macroSlots ?? ["L4", "R4"];
@@ -868,7 +924,7 @@ export function buildGameSirFullApplyPayload(
     bank: bankNum,
     eco_mode: ecoMode,
     polling_hz: reportRateCodeToHz(activeBank.fun.report_rate),
-    stick_resolution_shared: spec?.stickResolutionMode === "shared" ? ws.stickResolutionShared : null,
+    stick_resolution_shared: spec?.stickResolutionMode === "shared" ? bankDepth(ws) : null,
     stick_resolution_l: spec?.stickResolutionMode === "independent" ? ws.stickResolutionLeft : null,
     stick_resolution_r: spec?.stickResolutionMode === "independent" ? ws.stickResolutionRight : null,
     stick_sens_l: spec?.hasStickSensitivity ? ws.stickSensitivityLeft : null,
@@ -897,16 +953,16 @@ export function buildGameSirFullApplyPayload(
     rs_adz_max_x10: 1000,
     lt_dz_min_x10: ltDzMin,
     lt_dz_max_x10: ltDzMax,
-    lt_adz_min_x10: dzX10(activeBank.lt.deadzone.anti_start),
+    lt_adz_min_x10: dzX10(studioConfig.curves.lt.antiDeadzone),
     lt_adz_max_x10: 1000,
     rt_dz_min_x10: rtDzMin,
     rt_dz_max_x10: rtDzMax,
-    rt_adz_min_x10: dzX10(activeBank.rt.deadzone.anti_start),
+    rt_adz_min_x10: dzX10(studioConfig.curves.rt.antiDeadzone),
     rt_adz_max_x10: 1000,
-    ls_curve_pts: sampleStudioCurvePoints(studioConfig.curves.l_stick.splineNodes, stickNpts),
-    rs_curve_pts: sampleStudioCurvePoints(studioConfig.curves.r_stick.splineNodes, stickNpts),
-    lt_curve_pts: sampleStudioCurvePoints(studioConfig.curves.lt.splineNodes, 3),
-    rt_curve_pts: sampleStudioCurvePoints(studioConfig.curves.rt.splineNodes, 3),
+    ls_curve_pts: sampleStudioCurvePoints(controllerNodes(studioConfig.curves.l_stick), stickNpts),
+    rs_curve_pts: sampleStudioCurvePoints(controllerNodes(studioConfig.curves.r_stick), stickNpts),
+    lt_curve_pts: sampleStudioCurvePoints(controllerNodes(studioConfig.curves.lt), 3),
+    rt_curve_pts: sampleStudioCurvePoints(controllerNodes(studioConfig.curves.rt), 3),
     lt_hair_mode: ltHairMode,
     lt_hair_start: activeBank.lt.hair_trigger.start,
     lt_hair_end: activeBank.lt.hair_trigger.end,
@@ -918,6 +974,7 @@ export function buildGameSirFullApplyPayload(
     switch_abxy_swap: activeBank.fun.switch_abxy_swap || ws.tarantulaAbxyLayout === "switch",
     remaps: Array.from(remapMap.entries()),
     turbo_hz: Array.from(turboMap.entries()),
+    continuous_trigger: continuousTrigger,
     macros,
     gyro_aim: spec?.hasGyro ? toMotionWrite(ws.motionAim) : null,
     gyro_tilt: spec?.hasGyro ? toMotionWrite(ws.motionTilt) : null,

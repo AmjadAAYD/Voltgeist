@@ -83,6 +83,9 @@ export interface MacroSlotSettings {
 }
 
 export interface SavedSetupEntry {
+  model?:string;
+  version?:1;
+  values?:StudioConfigState;
   id: string;
   name: string;
   author: string;
@@ -132,6 +135,7 @@ export interface RgbGameRule {
 }
 
 export interface EdgeBankSnapshot {
+  x01Buttons?: Record<string,string>;
   remaps?: StudioConfigState["remaps"];
   turboHz?: StudioConfigState["turboHz"];
   curves: StudioConfigState["curves"];
@@ -206,6 +210,9 @@ export interface StudioConfigState {
     socdMode: "LastInputPriority" | "Neutral" | "FirstInputPriority";
     autoProfileSwitch: boolean;
     hidePhysicalPad: boolean;
+    linuxRumble?: boolean;
+    g7OutputBits?: number;
+    x01Buttons?: Record<string,string>;
     coPilotMirror: boolean;
     autoPauseOnDisconnect: boolean;
     tournamentMode: boolean;
@@ -729,6 +736,7 @@ export function switchEdgeBank(
   const snapshots: Partial<Record<EdgeSlotIndex, EdgeBankSnapshot>> = {
     ...(prev.edgeBankSnapshots ?? {}),
     [prev.activeEdgeSlot]: {
+      x01Buttons: { ...prev.pcMode.x01Buttons },
       remaps: { ...prev.remaps },
       turboHz: { ...prev.turboHz },
       curves: JSON.parse(JSON.stringify(prev.curves)),
@@ -751,6 +759,7 @@ export function switchEdgeBank(
       ...prev,
       activeEdgeSlot: targetBank,
       edgeBankSnapshots: snapshots,
+      pcMode: { ...prev.pcMode, x01Buttons: existing.x01Buttons },
       remaps: existing.remaps ? { ...existing.remaps } : prev.remaps,
       turboHz: existing.turboHz ? { ...existing.turboHz } : prev.turboHz,
       curves: JSON.parse(JSON.stringify(existing.curves)),
@@ -827,6 +836,9 @@ export function switchEdgeBank(
     activeEdgeSlot: targetBank,
     edgeBankSnapshots: snapshots,
     ...bankStarter,
+    pcMode: { ...prev.pcMode, x01Buttons: undefined },
+    remaps: createDefaultStudioConfig().remaps,
+    turboHz: {},
     dirtyCount: prev.dirtyCount + 1,
   };
 }

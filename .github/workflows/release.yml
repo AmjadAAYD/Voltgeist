@@ -51,7 +51,7 @@ jobs:
         run: node tools/release-version.mjs
 
       - name: Build frontend bundle
-        run: npm run build
+        run: npm run build && node tools/external-live.mjs
 
       - name: Run tests before packaging
         run: cargo test --workspace
@@ -133,7 +133,7 @@ jobs:
         run: node tools/release-version.mjs
 
       - name: Build frontend bundle
-        run: npm run build
+        run: npm run build && node tools/external-live.mjs
 
       - name: Run tests before packaging
         run: cargo test --workspace
@@ -155,7 +155,7 @@ jobs:
             cp "$BIN" linux-stage/voltgeist
             cp packaging/linux/install-linux.sh linux-stage/
             cp src-tauri/icons/128x128.png linux-stage/voltgeist.png
-            cp packaging/linux/99-voltgeist-controllers.rules linux-stage/
+            cp packaging/linux/70-voltgeist-controllers.rules linux-stage/
             chmod +x linux-stage/voltgeist linux-stage/install-linux.sh
             tar -czf "release-dist/Voltgeist-${NAME}-linux-x64-setup.tar.gz" -C linux-stage .
           fi

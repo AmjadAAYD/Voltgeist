@@ -20,7 +20,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,8 @@ pub struct LaunchBoxCompactEntry {
     pub genre: String,
     pub year: Option<String>,
     pub bg: Option<String>,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub backgrounds: Vec<String>,
     pub cover: Option<String>,
     pub logo: Option<String>,
 }
@@ -112,7 +114,7 @@ struct LaunchBoxDiskIndex {
     entries: HashMap<String, LaunchBoxCompactEntry>,
 }
 
-static LAUNCHBOX_MEM_INDEX: OnceLock<Mutex<Option<LaunchBoxDiskIndex>>> = OnceLock::new();
+static LAUNCHBOX_MEM_INDEX: OnceLock<Mutex<Option<Arc<LaunchBoxDiskIndex>>>> = OnceLock::new();
 static IGDB_TOKEN_CACHE: OnceLock<Mutex<Option<(String, Instant, u64)>>> = OnceLock::new();
 
 fn now_epoch_secs() -> u64 {
@@ -141,7 +143,7 @@ fn config_file_path() -> PathBuf {
 }
 
 fn launchbox_index_path() -> PathBuf {
-    gamedb_data_dir().join("launchbox-index.json")
+    gamedb_data_dir().join("launchbox-galleries-v2.json")
 }
 
 pub fn load_gamedb_config() -> GameDbProviderConfig {
@@ -159,26 +161,30 @@ pub fn save_gamedb_config(cfg: &GameDbProviderConfig) -> Result<GameDbStatus, St
     Ok(get_gamedb_status())
 }
 
-fn load_launchbox_index_cached() -> LaunchBoxDiskIndex {
+fn packaged_index() -> LaunchBoxDiskIndex {
+    let bytes=include_bytes!("../data/starter.json.gz");
+    let mut reader=flate2::read::GzDecoder::new(&bytes[..]);
+    let mut decoded=Vec::new();
+    if std::io::Read::read_to_end(&mut reader,&mut decoded).is_err(){return Default::default()}
+    serde_json::from_slice(&decoded).unwrap_or_default()
+}
+fn load_launchbox_index_cached() -> Arc<LaunchBoxDiskIndex> {
     let lock = LAUNCHBOX_MEM_INDEX.get_or_init(|| Mutex::new(None));
-    if let Ok(mut guard) = lock.lock() {
-        if let Some(ref idx) = *guard {
-            return idx.clone();
-        }
-        let loaded = fs::read_to_string(launchbox_index_path())
-            .ok()
-            .and_then(|raw| serde_json::from_str::<LaunchBoxDiskIndex>(&raw).ok())
-            .unwrap_or_default();
-        *guard = Some(loaded.clone());
-        return loaded;
-    }
-    LaunchBoxDiskIndex::default()
+    let mut guard=lock.lock().unwrap_or_else(|err|err.into_inner());
+    guard.get_or_insert_with(||{
+        // A previous single-background index remains untouched. The included snapshot
+        // supplies galleries until the user explicitly refreshes the new format.
+        let loaded=fs::read(launchbox_index_path()).ok()
+            .and_then(|raw|serde_json::from_slice::<LaunchBoxDiskIndex>(&raw).ok())
+            .filter(|i|!i.entries.is_empty()).unwrap_or_else(packaged_index);
+        Arc::new(loaded)
+    }).clone()
 }
 
 fn set_launchbox_index_cache(index: LaunchBoxDiskIndex) {
     let lock = LAUNCHBOX_MEM_INDEX.get_or_init(|| Mutex::new(None));
     if let Ok(mut guard) = lock.lock() {
-        *guard = Some(index);
+        *guard = Some(Arc::new(index));
     }
 }
 
@@ -194,7 +200,7 @@ pub fn get_gamedb_status() -> GameDbStatus {
         if lb.entries.is_empty() {
             providers.push("LaunchBox GamesDB (Ready to Sync)".to_string());
         } else {
-            providers.push(format!("LaunchBox GamesDB ({} games)", lb.entries.len()));
+            providers.push("Voltgeist catalog".to_string());
         }
     }
     if cfg.enable_steamgriddb && !cfg.steamgriddb_api_key.trim().is_empty() {
@@ -255,7 +261,7 @@ fn curl_request_json(
         "-X",
         method,
         "-H",
-        "User-Agent: Voltgeist/0.028",
+        "User-Agent: Voltgeist/0.029",
     ]);
     for (k, v) in headers {
         cmd.arg("-H").arg(format!("{k}: {v}"));
@@ -349,6 +355,7 @@ pub fn parse_launchbox_metadata_xml<R: BufRead>(reader: R) -> HashMap<String, La
                             .to_string(),
                         year: cur_year.clone(),
                         bg: None,
+                        backgrounds: Vec::new(),
                         cover: None,
                         logo: None,
                     },
@@ -383,11 +390,11 @@ pub fn parse_launchbox_metadata_xml<R: BufRead>(reader: R) -> HashMap<String, La
             if !img_db_id.is_empty() && !img_file.is_empty() {
                 if let Some(entry) = games_by_id.get_mut(&img_db_id) {
                     let typ_l = img_type.to_ascii_lowercase();
-                    if (typ_l.contains("fanart") && typ_l.contains("background"))
-                        || (entry.bg.is_none() && typ_l == "banner")
-                    {
-                        if entry.bg.is_none() || typ_l.contains("fanart") {
-                            entry.bg = Some(img_file.clone());
+                    if typ_l.contains("fanart") && typ_l.contains("background") {
+                        if entry.bg.is_none() {
+                            entry.bg=Some(img_file.clone());
+                        } else if entry.backgrounds.len()<11 && entry.bg.as_ref()!=Some(&img_file) && !entry.backgrounds.contains(&img_file){
+                            entry.backgrounds.push(img_file.clone());
                         }
                     } else if typ_l == "box - front" || (entry.cover.is_none() && typ_l.contains("box - front")) {
                         if entry.cover.is_none() {
@@ -443,7 +450,7 @@ pub fn parse_launchbox_metadata_xml<R: BufRead>(reader: R) -> HashMap<String, La
                     + u8::from(old.bg.is_some()) * 3
                     + u8::from(old.cover.is_some()) * 2
                     + u8::from(old.logo.is_some());
-                new_score > old_score
+                (new_score,entry.backgrounds.len(),&entry.id) > (old_score,old.backgrounds.len(),&old.id)
             }
         };
         if replace {
@@ -472,7 +479,7 @@ pub fn sync_launchbox_metadata_db() -> Result<GameDbStatus, String> {
         "--max-time",
         "120",
         "-H",
-        "User-Agent: Voltgeist/0.028",
+        "User-Agent: Voltgeist/0.029",
         "-o",
     ])
     .arg(&zip_path)
@@ -492,7 +499,7 @@ pub fn sync_launchbox_metadata_db() -> Result<GameDbStatus, String> {
     // Extract Metadata.xml using built-in OS tar (Windows 10/11 & Linux) with unzip/PowerShell fallback
     let mut extracted = false;
     let mut tar_cmd = Command::new("tar");
-    tar_cmd.arg("-xf").arg(&zip_path).arg("-C").arg(&extract_dir);
+    tar_cmd.arg("-xf").arg(&zip_path).arg("-C").arg(&extract_dir).arg("Metadata.xml");
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -506,6 +513,7 @@ pub fn sync_launchbox_metadata_db() -> Result<GameDbStatus, String> {
         if Command::new("unzip")
             .arg("-o")
             .arg(&zip_path)
+            .arg("Metadata.xml")
             .arg("-d")
             .arg(&extract_dir)
             .status()
@@ -562,14 +570,14 @@ fn launchbox_entry_to_result(entry: &LaunchBoxCompactEntry) -> GameDbSearchResul
     let cover_url = entry.cover.as_deref().map(img_url);
     let logo_url = entry.logo.as_deref().map(img_url);
     let mut wallpapers = Vec::new();
-    if let Some(ref bg) = entry.bg {
+    for bg in entry.bg.iter().chain(entry.backgrounds.iter()) {
         let u = img_url(bg);
         wallpapers.push(GameWallpaperItem {
             url: u.clone(),
             thumb_url: u,
             source_kind: WallpaperSourceKind::LaunchBox,
-            width: 1920,
-            height: 1080,
+            width: 0,
+            height: 0,
             label: format!("LaunchBox Fanart · {}", entry.platform),
             added_epoch: now,
         });
@@ -586,6 +594,10 @@ fn launchbox_entry_to_result(entry: &LaunchBoxCompactEntry) -> GameDbSearchResul
         logo_url,
         wallpapers,
     }
+}
+
+pub fn exact_artwork(title:&str)->Option<GameDbSearchResult>{
+    load_launchbox_index_cached().entries.get(&normalize_title(title)).map(launchbox_entry_to_result)
 }
 
 /// Instant O(1) + prefix/substring lookup against the synced LaunchBox GamesDB local index.
@@ -612,6 +624,47 @@ pub fn lookup_launchbox_local(query: &str) -> Option<GameDbSearchResult> {
     }
     best.filter(|(_, d)| *d <= 12)
         .map(|(e, _)| launchbox_entry_to_result(e))
+}
+
+fn group_key(query:&str)->Option<String>{
+    let key=normalize_title(query);
+    let bytes=key.as_bytes();
+    if bytes.len()<2{return None}
+    Some(format!("{:02x}{:02x}",bytes[0],bytes[1]))
+}
+
+// On explicit search request just the matching prefix. Cache at most 16 groups.
+pub fn search_group(query:&str,limit:usize)->Vec<GameDbSearchResult>{
+    let Some(prefix)=group_key(query) else{return vec![]};
+    let dir=gamedb_data_dir().join("groups");
+    let file=dir.join(format!("{prefix}.json"));
+    let fresh=file.metadata().ok().and_then(|m|m.modified().ok())
+        .and_then(|t|t.elapsed().ok()).is_some_and(|age|age.as_secs()<86400);
+    let load=||fs::read(&file).ok().and_then(|b|serde_json::from_slice::<HashMap<String,LaunchBoxCompactEntry>>(&b).ok());
+    let mut rows=load();
+    if !fresh || rows.is_none(){
+        let mut cmd=Command::new("curl");
+        #[cfg(windows)] {use std::os::windows::process::CommandExt;cmd.creation_flags(0x0800_0000);}
+        if let Ok(out)=cmd.args(["-q","-fsS","--compressed","--max-time","4","--max-filesize","1048576",
+            &format!("https://catalog.voltgeist.app/{prefix}.json")]).output(){
+            if out.status.success()&&out.stdout.len()<=1048576{
+                if let Ok(data)=serde_json::from_slice::<HashMap<String,LaunchBoxCompactEntry>>(&out.stdout){
+                    rows=Some(data);
+                    let _=fs::create_dir_all(&dir);
+                    let _=fs::write(&file,out.stdout);
+                    if let Ok(files)=fs::read_dir(&dir){
+                        let mut files:Vec<_>=files.flatten().filter(|e|e.path().extension().is_some_and(|s|s=="json")).collect();
+                        files.sort_by_key(|e|std::cmp::Reverse(e.metadata().and_then(|m|m.modified()).ok()));
+                        for old in files.into_iter().skip(16){let _=fs::remove_file(old.path());}
+                    }
+                }
+            }
+        }
+    }
+    let norm=normalize_title(query);
+    let mut matches:Vec<_>=rows.unwrap_or_default().into_iter().filter(|(k,_)|k.starts_with(&norm)).collect();
+    matches.sort_by(|(a,_),(b,_)|a.len().cmp(&b.len()).then(a.cmp(b)));
+    matches.iter().take(limit).map(|(_,entry)|launchbox_entry_to_result(entry)).collect()
 }
 
 pub fn search_launchbox_local_many(query: &str, limit: usize) -> Vec<GameDbSearchResult> {
@@ -1161,7 +1214,8 @@ pub fn search_all_game_databases(
     let mut results = Vec::new();
 
     if cfg.enable_launchbox {
-        results.extend(search_launchbox_local_many(query, 6));
+        results.extend(search_group(query, 6));
+        if results.is_empty(){results.extend(search_launchbox_local_many(query,6));}
     }
     if cfg.enable_steam_store {
         results.extend(query_steam_store_search(query, 6));
@@ -1201,6 +1255,15 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    fn included_catalog_and_cloud_groups(){
+        let i=packaged_index();
+        assert!(i.entries.len()>700 && i.entries.len()<1200);
+        assert!(i.entries.contains_key("valorant"));
+        assert_eq!(group_key("Counter-Strike 2").as_deref(),Some("636f"));
+        assert!(group_key("??").is_none());
+    }
+
+    #[test]
     fn streaming_launchbox_xml_parser_indexes_games_and_artwork_preferring_windows() {
         let sample_xml = r#"
 <LaunchBox>
@@ -1225,6 +1288,21 @@ mod tests {
   </GameImage>
   <GameImage>
     <DatabaseID>202</DatabaseID>
+    <FileName>hk-bg-02.jpg</FileName>
+    <Type>Fanart - Background</Type>
+  </GameImage>
+  <GameImage>
+    <DatabaseID>202</DatabaseID>
+    <FileName>hk-bg-02.jpg</FileName>
+    <Type>Fanart - Background</Type>
+  </GameImage>
+  <GameImage>
+    <DatabaseID>202</DatabaseID>
+    <FileName>hk-gameplay.jpg</FileName>
+    <Type>Screenshot - Gameplay</Type>
+  </GameImage>
+  <GameImage>
+    <DatabaseID>202</DatabaseID>
     <FileName>hk-box-front.png</FileName>
     <Type>Box - Front</Type>
   </GameImage>
@@ -1238,6 +1316,8 @@ mod tests {
         let idx = parse_launchbox_metadata_xml(Cursor::new(sample_xml));
         let hit = idx.get("hollow knight").expect("indexed hollow knight");
         assert_eq!(hit.id, "202");
+        assert_eq!(hit.backgrounds,["hk-bg-02.jpg"]);
+        assert_eq!(launchbox_entry_to_result(hit).wallpapers.len(),2);
         assert_eq!(hit.platform, "Windows");
         assert_eq!(hit.genre, "Metroidvania");
         assert_eq!(hit.bg.as_deref(), Some("hk-bg-01.jpg"));

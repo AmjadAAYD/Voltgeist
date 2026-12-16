@@ -84,6 +84,37 @@ pub fn encode_ipc_frame(opcode: u32, payload_json: &str) -> Vec<u8> {
     buf
 }
 
+pub fn controller_brand_label(model_id: &str, pad_name: &str) -> &'static str {
+    let m = model_id.to_ascii_lowercase();
+    let n = pad_name.to_ascii_lowercase();
+    if m.contains("eightbitdo") || n.contains("8bitdo") {
+        "8BitDo"
+    } else if m.contains("gamesir") || n.contains("gamesir") {
+        "GameSir"
+    } else if m.contains("xbox") || m.contains("generic") || n.contains("xbox") {
+        "Xbox"
+    } else if !m.is_empty() || n.contains("easysmx") {
+        "EasySMX"
+    } else {
+        "Voltgeist"
+    }
+}
+
+#[allow(dead_code)]
+pub fn linux_discord_ipc_dirs(xdg: Option<&str>) -> Vec<String> {
+    let mut bases = Vec::new();
+    if let Some(dir) = xdg.map(str::trim).filter(|s| !s.is_empty()) {
+        bases.push(dir.to_string());
+        bases.push(format!("{dir}/app/com.discordapp.Discord"));
+        bases.push(format!("{dir}/app/dev.vencord.Vesktop"));
+        bases.push(format!("{dir}/app/io.github.equicord.equibop"));
+        bases.push(format!("{dir}/app/xyz.armcord.ArmCord"));
+        bases.push(format!("{dir}/snap.discord"));
+    }
+    bases.push("/tmp".to_string());
+    bases
+}
+
 fn format_connection_mode_short(mode: ConnectionMode) -> &'static str {
     match mode {
         ConnectionMode::BluetoothBle => "Bluetooth",
@@ -237,8 +268,11 @@ pub fn format_presence_lines(
     };
 
     let small_text = if !pad.is_empty() {
+        let brand = controller_brand_label(&input.model_id, pad);
         if let Some(second) = input.extra_controllers.iter().find(|n| !n.trim().is_empty()) {
             format!("{pad} + {} ({})", second.trim(), input.theme_name)
+        } else if !pad.to_ascii_lowercase().contains(&brand.to_ascii_lowercase()) && brand != "Voltgeist" {
+            format!("{brand} {pad} ({})", input.theme_name)
         } else {
             format!("{pad} ({})", input.theme_name)
         }
@@ -408,13 +442,8 @@ struct DiscordPipe {
 impl DiscordPipe {
     fn connect(client_id: &str) -> Result<Self, String> {
         use std::os::unix::net::UnixStream;
-        let mut bases = Vec::new();
-        if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-            bases.push(xdg.clone());
-            bases.push(format!("{xdg}/app/com.discordapp.Discord"));
-            bases.push(format!("{xdg}/snap.discord"));
-        }
-        bases.push("/tmp".to_string());
+        let xdg = std::env::var("XDG_RUNTIME_DIR").ok();
+        let bases = linux_discord_ipc_dirs(xdg.as_deref());
 
         let mut last_err = String::from("Discord Unix IPC socket not found");
         for base in bases {
@@ -980,19 +1009,30 @@ mod tests {
     }
 
     #[test]
-    fn every_catalog_controller_including_all_gamesir_models_appears_in_discord_presence() {
+    fn every_catalog_controller_including_all_gamesir_and_8bitdo_models_appears_in_discord_presence() {
         let catalog = voltgeist_protocol::controller_catalog();
-        assert!(catalog.len() >= 14, "expected all EasySMX + GameSir + Generic controllers");
-        for required_gamesir in [
+        assert!(
+            catalog.len() >= 21,
+            "expected all EasySMX (incl. X01) + GameSir + 8BitDo + Xbox controllers"
+        );
+        for required_model in [
+            "EasySMX X01",
             "GameSir G7 Pro 8K",
             "GameSir G7 Pro",
             "GameSir Cyclone 2",
             "GameSir Tarantula Pro 8K",
             "GameSir G7 SE",
+            "8BitDo Ultimate 2 Wireless",
+            "8BitDo Ultimate 2C Wireless",
+            "8BitDo Ultimate Bluetooth",
+            "8BitDo Ultimate 2.4G",
+            "8BitDo Pro 2",
+            "8BitDo Ultimate 3-Mode",
+            "Xbox Series X|S Controller",
         ] {
             assert!(
-                catalog.iter().any(|c| c.name == required_gamesir),
-                "missing GameSir model in catalog: {required_gamesir}"
+                catalog.iter().any(|c| c.name == required_model),
+                "missing controller in catalog for Discord RPC: {required_model}"
             );
         }
         for entry in catalog {
@@ -1023,12 +1063,25 @@ mod tests {
                 entry.name
             );
             assert!(small.contains(&entry.name));
+            if entry.id.is_eightbitdo() {
+                assert_eq!(controller_brand_label(&input.model_id, &entry.name), "8BitDo");
+            }
             if entry.name.contains("8K") {
                 assert!(state.contains("8000 Hz"));
             }
             let payload = build_set_activity_json(&input, Some("Counter-Strike 2"), 42, 1_700_000_000, 3);
             assert!(payload.contains(&entry.name));
         }
+    }
+
+    #[test]
+    fn linux_discord_ipc_includes_vesktop_equibop_flatpak_and_snap() {
+        let dirs = linux_discord_ipc_dirs(Some("/run/user/1000"));
+        assert!(dirs.iter().any(|d| d.ends_with("app/com.discordapp.Discord")));
+        assert!(dirs.iter().any(|d| d.ends_with("app/dev.vencord.Vesktop")));
+        assert!(dirs.iter().any(|d| d.ends_with("app/io.github.equicord.equibop")));
+        assert!(dirs.iter().any(|d| d.ends_with("snap.discord")));
+        assert!(dirs.iter().any(|d| d == "/tmp"));
     }
 
     #[test]

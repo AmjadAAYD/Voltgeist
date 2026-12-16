@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440" width="640" height="440">
+  <defs>
+    <linearGradient id="bodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#36465C"/>
+      <stop offset="52%" stop-color="#222E3E"/>
+      <stop offset="100%" stop-color="#141C27"/>
+    </linearGradient>
+    <linearGradient id="gripGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#253244"/>
+      <stop offset="100%" stop-color="#111822"/>
+    </linearGradient>
+    <radialGradient id="stickWell" cx="50%" cy="45%" r="55%">
+      <stop offset="0%" stop-color="#0C1118"/>
+      <stop offset="78%" stop-color="#17202D"/>
+      <stop offset="100%" stop-color="#314156"/>
+    </radialGradient>
+    <radialGradient id="stickCap" cx="40%" cy="35%" r="60%">
+      <stop offset="0%" stop-color="#4A5C75"/>
+      <stop offset="65%" stop-color="#273447"/>
+      <stop offset="100%" stop-color="#151D28"/>
+    </radialGradient>
+    <linearGradient id="bumperGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4F637D"/>
+      <stop offset="100%" stop-color="#253345"/>
+    </linearGradient>
+  </defs>
+  <g fill="none" fill-rule="evenodd">
+    <!-- Bumpers -->
+    <path d="M132 82 C164 56 220 52 252 64 L244 86 L128 96 Z" fill="url(#bumperGrad)" stroke="#7089A8" stroke-width="2"/>
+    <path d="M508 82 C476 56 420 52 388 64 L396 86 L512 96 Z" fill="url(#bumperGrad)" stroke="#7089A8" stroke-width="2"/>
+    <!-- Main Chassis -->
+    <path d="M180 78 C114 78 82 118 66 196 L42 318 C32 372 64 406 106 392 C142 380 174 334 208 294 L432 294 C466 334 498 380 534 392 C576 406 608 372 598 318 L574 196 C558 118 526 78 460 78 Z" fill="url(#bodyGrad)" stroke="#9BB3CE" stroke-width="6" stroke-linejoin="round"/>
+    <!-- Inner Subtle Faceplate Rim -->
+    <path d="M192 94 C138 94 112 126 98 192 L78 298 C72 332 90 356 114 348 C144 338 172 298 200 268 L440 268 C468 298 496 338 526 348 C550 356 568 332 562 298 L542 192 C528 126 502 94 448 94 Z" fill="url(#gripGrad)" opacity="0.58"/>
+    <!-- Left Analog Stick -->
+    <circle cx="176" cy="176" r="44" fill="url(#stickWell)" stroke="#5E7491" stroke-width="3"/>
+    <circle cx="176" cy="176" r="29" fill="url(#stickCap)" stroke="#8FA8C6" stroke-width="2.5"/>
+    <circle cx="176" cy="176" r="19" stroke="#2D3C50" stroke-width="2"/>
+    <!-- D-Pad -->
+    <g transform="translate(242 238)">
+      <circle cx="0" cy="0" r="38" fill="#131B26" stroke="#455871" stroke-width="2"/>
+      <path d="M-11 -30 H11 V-11 H30 V11 H11 V30 H-11 V11 H-30 V-11 H-11 Z" fill="#2A384C" stroke="#8FA8C6" stroke-width="2.5" stroke-linejoin="round"/>
+    </g>
+    <!-- Right Analog Stick -->
+    <circle cx="394" cy="238" r="44" fill="url(#stickWell)" stroke="#5E7491" stroke-width="3"/>
+    <circle cx="394" cy="238" r="29" fill="url(#stickCap)" stroke="#8FA8C6" stroke-width="2.5"/>
+    <circle cx="394" cy="238" r="19" stroke="#2D3C50" stroke-width="2"/>
+    <!-- Face Buttons -->
+    <g stroke="#9BB3CE" stroke-width="2.5">
+      <circle cx="468" cy="136" r="16" fill="#29374B"/>
+      <circle cx="468" cy="204" r="16" fill="#29374B"/>
+      <circle cx="434" cy="170" r="16" fill="#29374B"/>
+      <circle cx="502" cy="170" r="16" fill="#29374B"/>
+    </g>
+    <!-- Center Guide + Menu + View -->
+    <circle cx="320" cy="142" r="20" fill="#1C2736" stroke="#9BB3CE" stroke-width="3"/>
+    <circle cx="320" cy="142" r="9" fill="#3B82F6" opacity="0.65"/>
+    <rect x="266" y="135" width="22" height="12" rx="6" fill="#263549" stroke="#7E96B4" stroke-width="2"/>
+    <rect x="352" y="135" width="22" height="12" rx="6" fill="#263549" stroke="#7E96B4" stroke-width="2"/>
+    <!-- Status Indicator Dots -->
+    <circle cx="304" cy="186" r="3.5" fill="#94A3B8"/>
+    <circle cx="320" cy="186" r="3.5" fill="#60A5FA"/>
+    <circle cx="336" cy="186" r="3.5" fill="#94A3B8"/>
+  </g>
+</svg>

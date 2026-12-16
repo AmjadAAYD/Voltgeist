@@ -1,3 +1,4 @@
+import {uiText} from "../uiText";
 import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { playCue } from "../audio";
@@ -78,7 +79,7 @@ export function UnsavedChangesModal({
               textTransform: "uppercase",
             }}
           >
-            UNSAVED EDITS · {tabLabel}
+            UNSAVED EDITS · {uiText(tabLabel)}
           </div>
           <h3
             style={{
@@ -100,11 +101,8 @@ export function UnsavedChangesModal({
               color: "rgba(216, 228, 246, 0.84)",
             }}
           >
-            You made {tabEditCount} unsaved {tabEditCount === 1 ? "edit" : "edits"} on {tabLabel}
-            {totalUnsavedCount > tabEditCount
-              ? ` (${totalUnsavedCount} total pending across Studio)`
-              : ""}
-            . Choose whether to apply them now, keep them in draft for later, or reset this tab back to how it was before editing.
+            <bdi>{uiText(tabLabel)}</bdi> · {tabEditCount} / {totalUnsavedCount} <span>unsaved edits</span>
+            <br/>Apply now, keep the draft for later, or discard changes to this tab.
           </p>
         </div>
 

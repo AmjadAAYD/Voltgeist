@@ -141,7 +141,7 @@ export function MacrosPage({ slot, config, variant, onChange }: MacrosPageProps)
     const prevDown = new Set<number>();
     const poll = () => {
       const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
-      for (const pad of pads) {
+      for (const pad of [pads[slot.slot_index - 1]]) {
         if (!pad) continue;
         for (const [idx, label] of MAP) {
           const isDown = Boolean(pad.buttons[idx]?.pressed);
@@ -157,7 +157,7 @@ export function MacrosPage({ slot, config, variant, onChange }: MacrosPageProps)
     };
     raf = requestAnimationFrame(poll);
     return () => cancelAnimationFrame(raf);
-  }, [recording, selectedSlot]);
+  }, [recording, selectedSlot, slot.slot_index]);
 
   const cardCls = variant === "ps5" ? "ps5-glass-sheet" : "ds-glass";
   const subCls = variant === "ps5" ? "ps5-subcell" : "ds-inner-cell";

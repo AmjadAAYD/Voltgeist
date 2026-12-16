@@ -5,8 +5,10 @@ pub mod diagnostics;
 pub mod gamesir_hid;
 pub mod rgb_effects;
 pub mod screen_serial;
+pub mod eightbitdo_hid;
 pub mod usb_pnp;
 pub mod xinput;
+pub mod x01;
 
 use serde::{Deserialize, Serialize};
 
@@ -30,11 +32,17 @@ pub use ble_x10_krly::{
     x10_factory_reset_ble, x10_motor_test_ble, X10KrlyApplyReport, X10KrlySnapshot,
 };
 pub use d10_winusb::{probe_d10_winusb, pulse_d10_winusb_rumble, D10WinUsbProbeReport};
+pub use eightbitdo_hid::{
+    cached_eightbitdo_telemetry, poll_eightbitdo_battery_fast, probe_eightbitdo_hid,
+    read_eightbitdo_profile_hid, set_eightbitdo_led_theme_hid, write_eightbitdo_profile_hid,
+    EightBitDoHidApplyReport, EightBitDoHidProbeReport, EightBitDoHidProfileReadout,
+};
 pub use gamesir_hid::{
     apply_eco_mode_gamesir_hid, apply_gamesir_advanced_hid, apply_gamesir_full_hid,
     apply_gamesir_rgb_fast_hid, apply_gamesir_studio_hid, cached_gamesir_telemetry,
-    clear_cached_gamesir_telemetry, close_gamesir_rumble_stream_hid, gamesir_calibration_hid,
-    gamesir_rumble_test_hid, gamesir_switch_profile_hid, poll_gamesir_telemetry_fast,
+    clear_cached_gamesir_telemetry, close_gamesir_rumble_stream_hid, detect_official_gamesir_app,
+    enumerate_gamesir_passive, gamesir_calibration_hid, gamesir_rumble_test_hid,
+    gamesir_switch_profile_hid, match_official_gamesir_process_name, poll_gamesir_telemetry_fast,
     probe_gamesir_hid, pulse_gamesir_rumble_hid, read_gamesir_bank_hid, read_gamesir_home_ring_hid,
     read_gamesir_lighting_hid, set_gamesir_rumble_continuous_hid, write_gamesir_bank_hid,
     write_gamesir_home_ring_hid, write_gamesir_lighting_hid, GameSirHidApplyReport,
@@ -58,7 +66,7 @@ pub use usb_pnp::{
     OsBluetoothBatteryReading, UsbLinkKind,
 };
 pub use xinput::{
-    find_first_connected_slot, poll_all_xinput_slots, poll_xinput_buttons_fast, poll_xinput_slot,
+    find_first_connected_slot, poll_motion_sample, poll_all_xinput_slots, poll_xinput_buttons_fast, poll_xinput_slot,
     pulse_xinput_rumble, set_xinput_rumble_continuous, XInputSnapshot, XINPUT_BTN_GUIDE,
     XINPUT_BTN_RB, XINPUT_BTN_START,
 };
@@ -121,3 +129,12 @@ pub fn scan_live_hardware_with_ble(active_ble_scan: bool) -> LiveHardwareReport 
         ota_service_blocked: true,
     }
 }
+
+#[cfg(target_os = "linux")]
+pub mod linux_pad;
+
+#[cfg(windows)]
+pub mod windows_gamepad;
+
+#[cfg(windows)]
+pub mod eightbitdo_ble;

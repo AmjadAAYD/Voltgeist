@@ -48,6 +48,8 @@ export function formatSlotPillShort(slot: PlayerSlot | null | undefined): string
       return "BLE";
     case "virtual_bridge":
       return "Virtual";
+    default:
+      return slot.transport_label?.split("·")[0]?.trim() || "Connected";
   }
 }
 

@@ -1,25 +1,36 @@
-﻿import { useEffect, useState, type FormEvent } from "react";
+import {badgeIdToIconKey} from "../../lib/badgeIcon";
+import {uiText} from "../../uiText";
+import {SetupCover} from "../../components/SetupCover"
+import {liveLighting} from "../../components/LiveController";
+import {prepareScreenPost} from "../../lib/screenMedia";
+import {eightbitdoModels} from "../../lib/eightbitdoModels";
+import "../../styles/communityDesk.css";
+const easyModels = new Set(["x20_pro","x20","x01","dune","x15","x10","d10","x05_pro","easysmx_all"]);
+import {MemberPortrait,ProfilePicture} from "../../components/ProfilePicture";
+﻿import { useRef, useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   backend,
-  buildPcModeConfigPayload,
   buildStudioApplyPayload,
   isGameSirModel,
   type CommunityFeedResponse,
   type CommunityItem,
+  type CommunityItemComment,
   type PlayerSlot,
   type PublicChatMessage,
 } from "../../bridge";
 import { playCue } from "../../audio";
 import { tr } from "../../i18n";
+import { linux } from "../../lib/platform";
 import { RgbStripsCanvas } from "../../components/RgbStripsCanvas";
 import { useEscapeLayer } from "../../lib/escapeStack";
 import { getGameSirModelSpec } from "../../lib/gamesirModels";
 import {
-  buildGameSirFullApplyPayload,
   hexToRgb,
+  hslToHex,
   loadGameSirWorkspace,
   makeSolidFrame,
+  rgbToHex,
   saveGameSirWorkspace,
 } from "../../lib/gamesirStorage";
 import type { StudioTabId } from "../StudioShell";
@@ -361,7 +372,7 @@ export function SetupsPage({ slot, config, variant, onChange, onJumpTab }: Setup
         </div>
 
         <div className={subCls} style={{ padding: "11px 14px", borderRadius: 14, fontSize: 11.5, color: "#9BB0CC", lineHeight: 1.45 }}>
-          <strong style={{ color: "#DCEBFF" }}>Local Storage:</strong> Working drafts auto-save to <code style={{ color: "#93C5FD" }}>%LocalAppData%\Voltgeist\voltgeist-studio-draft.json</code> whenever you click Apply.
+          <strong style={{ color: "#DCEBFF" }}>Local Storage:</strong> Working drafts auto-save to <code style={{ color: "#93C5FD" }}>{linux ? "~/.config/Voltgeist/voltgeist-studio-draft.json" : "%LocalAppData%\\Voltgeist\\voltgeist-studio-draft.json"}</code> whenever you click Apply.
           {notice && <div style={{ marginTop: 6, color: "#6EE7B7", fontWeight: 600 }}>{notice}</div>}
         </div>
       </section>
@@ -370,6 +381,9 @@ export function SetupsPage({ slot, config, variant, onChange, onJumpTab }: Setup
 }
 
 interface CommunityPageProps {
+  initialIdentity?: CommunityFeedResponse["identity"];
+  draftTitle?: string;
+  canPublish?: boolean;
   slot: PlayerSlot;
   config: StudioConfigState;
   variant: StudioVariant;
@@ -401,20 +415,7 @@ const CHAT_CHANNELS = [
   { id: "announcements", label: "# announcements", desc: "Official Voltgeist updates & announcements" },
 ];
 
-function badgeIdToIconKey(rawId: string): string {
-  const clean = (rawId || "").trim();
-  if (!clean) return "badge-og-v0026";
-  const map: Record<string, string> = {
-    "amjad-verified": "badge-owner",
-    "pixel-smith": "badge-screen-smith",
-    "upvoted-10": "badge-rising-spark",
-    "upvoted-100": "badge-community-pillar",
-    "upvoted-500": "badge-karma-legend",
-    "verified-tester": "badge-community-hero",
-  };
-  if (map[clean]) return map[clean];
-  return clean.startsWith("badge-") ? clean : `badge-${clean}`;
-}
+
 
 function formatModelLabel(raw: string): string {
   const norm = (raw || "").trim().toLowerCase().replace(/-/g, "_");
@@ -434,7 +435,8 @@ function formatModelLabel(raw: string): string {
     d10: "D10",
     dune: "Dune 8K",
     x15: "X15",
-    x05_pro: "X05 Pro",
+    x05_pro: "X05 Pro", x01:"EasySMX X01",generic_xinput:"Xbox / XInput",generic_keylinker:"Keylinker",
+    ...Object.fromEntries(eightbitdoModels.map(m=>[m.id,m.name])),
   };
   return table[norm] ?? norm.replace(/_/g, " ").toUpperCase();
 }
@@ -470,9 +472,10 @@ export function CommunityPage({
   config,
   variant,
   language = "EN",
-  onIdentityChanged,
+  initialIdentity, onIdentityChanged,
   onOpenStudioCategory,
   onChange,
+  draftTitle="",canPublish=true,
 }: CommunityPageProps) {
   const [tab, setTab] = useState<CommunityTab>("browse");
   const [catFilter, setCatFilter] = useState("All");
@@ -483,16 +486,25 @@ export function CommunityPage({
   const [sortBy, setSortBy] = useState<"trending" | "installs">("trending");
   const [feedScope, setFeedScope] = useState<"all" | "watching">("all");
   const [feed, setFeed] = useState<CommunityFeedResponse | null>(null);
-  const [instantIdentity, setInstantIdentity] = useState<CommunityFeedResponse["identity"]>(() => {
-    if (typeof window === "undefined") return null;
-    try {
-      const raw = window.localStorage.getItem("voltgeist_cached_identity");
-      return raw ? (JSON.parse(raw) as CommunityFeedResponse["identity"]) : null;
-    } catch {
-      return null;
+  const [instantIdentity,setInstantIdentity]=useState<CommunityFeedResponse["identity"]>(null);
+  const effectiveIdentity = instantIdentity ?? initialIdentity ?? feed?.identity;
+  const undoKey="vg.curve.undo."+slot.model_id+"."+slot.slot_index;
+  const [undoRevision,refreshUndo]=useState(0);
+  function undoCurve(){
+    const raw=sessionStorage.getItem(undoKey);
+    if(!raw||!effectiveIdentity?.handle?.trim())return;
+    const previous=JSON.parse(raw);
+    if(previous.bank&&isGameSirModel(slot.model_id)){
+      const ws=loadGameSirWorkspace(slot.model_id);
+      ws.banks[previous.index as typeof ws.activeBank]=previous.bank;
+      saveGameSirWorkspace(slot.model_id,ws);
+      window.dispatchEvent(new CustomEvent("x20-gamesir-workspace-updated",{detail:{modelId:slot.model_id}}));
     }
-  });
-  const effectiveIdentity = feed?.identity ?? instantIdentity;
+    onChange(prev=>({...prev,curves:previous.curves,gate:previous.gate}));
+    sessionStorage.removeItem(undoKey);
+    refreshUndo(v=>v+1);
+    setStatusNote("Previous curves restored in Studio.");
+  }
   const [activeChannel, setActiveChannel] = useState("general");
   const [messages, setMessages] = useState<PublicChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
@@ -502,16 +514,16 @@ export function CommunityPage({
   const [liveTestSec, setLiveTestSec] = useState<number>(0);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [handleInput, setHandleInput] = useState("");
-  const [uploadTitle, setUploadTitle] = useState("");
+  const [uploadTitle, setUploadTitle] = useState(draftTitle);
   const [uploadGame, setUploadGame] = useState("");
-  const [uploadTargetModel, setUploadTargetModel] = useState<string>(() => slot.model_id || "x20_pro");
+
   const [reqTitle, setReqTitle] = useState("");
   const [reqGame, setReqGame] = useState("");
   const [reqModel, setReqModel] = useState<string>(() => slot.model_id || "x20_pro");
 
   useEffect(() => {
     if (slot.model_id) {
-      setUploadTargetModel(slot.model_id);
+
       setReqModel(slot.model_id);
     }
   }, [slot.model_id]);
@@ -596,10 +608,155 @@ export function CommunityPage({
   const chipCls = variant === "ps5" ? "ps5-chip" : "x20-btn x20-btn-sm";
   const activeChipCls = variant === "ps5" ? "ps5-chip-active" : "x20-btn-primary x20-btn-sm";
 
+  const lastRequest = useRef(0);
+  const chatRequest = useRef(0);
+  const [pending,setPending]=useState(false);
+  const [sending,setSending]=useState(false);
+  const [adminUid,setAdminUid]=useState("");
+  useEffect(()=>{
+    let stopped=false;
+    const uid=effectiveIdentity?.uid;
+    setAdminUid("");
+    if(!uid)return;
+    const check=async()=>{
+      const allowed=await backend.communityAdminVisible();
+      if(!stopped)setAdminUid(allowed?uid:"");
+    };
+    void check();
+    const id=setInterval(check,60000);
+    return ()=>{stopped=true;clearInterval(id)};
+  },[effectiveIdentity?.uid]);
+  const [confirmDelete,setConfirmDelete]=useState<string|null>(null);
+  const [deleteError,setDeleteError]=useState("");
+  const [deleting,setDeleting]=useState(false);
+  const [itemComments, setItemComments] = useState<CommunityItemComment[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState(false);
+  const [commentInput, setCommentInput] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState<string | null>(null);
+  const [commentDeleteError, setCommentDeleteError] = useState("");
+  const [deletingComment, setDeletingComment] = useState(false);
+  const removed=useRef(new Set<string>());
+  const removedComments = useRef(new Set<string>());
+  const sendLock=useRef(false);
+  const lastSent=useRef({key:"",time:0});
+  const isVerifiedAdmin = Boolean(
+    adminUid && effectiveIdentity && adminUid === effectiveIdentity.uid
+  );
+  const isOwnAuthor = (authorUid: string | null | undefined, authorHandle: string) => {
+    if (!effectiveIdentity) return false;
+    if (
+      authorUid &&
+      effectiveIdentity.uid &&
+      authorUid.toLowerCase() === effectiveIdentity.uid.toLowerCase()
+    ) {
+      return true;
+    }
+    return (
+      effectiveIdentity.handle.replace(/^@/, "").toLowerCase() ===
+      authorHandle.replace(/^@/, "").toLowerCase()
+    );
+  };
+  const canDelete = (msg: PublicChatMessage) =>
+    Boolean(effectiveIdentity) && (isVerifiedAdmin || isOwnAuthor(msg.author_uid, msg.author));
+  const canDeleteComment = (cmt: CommunityItemComment) =>
+    Boolean(effectiveIdentity) && (isVerifiedAdmin || isOwnAuthor(cmt.author_uid, cmt.author));
+  useEscapeLayer(!!confirmDelete,()=>{if(!deleting)setConfirmDelete(null)});
+  useEscapeLayer(!!confirmDeleteComment,()=>{if(!deletingComment)setConfirmDeleteComment(null)});
+  async function deleteChat(msg:PublicChatMessage){
+    if(deleting || !canDelete(msg) || confirmDelete!==msg.id)return;
+    setDeleting(true);
+    setDeleteError("");
+    try{
+      await backend.communityDeleteChat(msg.id);
+      removed.current.add(msg.id);
+      setMessages(old=>old.filter(m=>m.id!==msg.id));
+      setReplyTo(old=>old?.id===msg.id?null:old);
+      setConfirmDelete(null);
+    }catch(error){
+      setDeleteError(error instanceof Error ? error.message : String(error));
+    }finally{setDeleting(false)}
+  }
+
+  useEffect(() => {
+    if (!inspectItem) {
+      setItemComments([]);
+      setCommentInput("");
+      setConfirmDeleteComment(null);
+      setCommentDeleteError("");
+      return;
+    }
+    let active = true;
+    setCommentsLoading(true);
+    setConfirmDeleteComment(null);
+    setCommentDeleteError("");
+    void backend
+      .communityListComments(inspectItem.id)
+      .then((list) => {
+        if (active) setItemComments(list.filter((c) => !removedComments.current.has(c.id)));
+      })
+      .catch(() => {
+        if (active) setItemComments([]);
+      })
+      .finally(() => {
+        if (active) setCommentsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectItem?.id]);
+
+  async function handleAddComment(e: FormEvent) {
+    e.preventDefault();
+    if (!inspectItem || postingComment) return;
+    const body = commentInput.trim();
+    if (body.length < 2) {
+      setCommentDeleteError("Comment must be at least 2 characters.");
+      return;
+    }
+    if (!effectiveIdentity) {
+      setInspectItem(null);
+      setClaiming(true);
+      return;
+    }
+    setPostingComment(true);
+    setCommentDeleteError("");
+    try {
+      playCue("enter");
+      const list = await backend.communityAddComment(inspectItem.id, body);
+      setItemComments(list.filter((c) => !removedComments.current.has(c.id)));
+      setCommentInput("");
+    } catch (error) {
+      setCommentDeleteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPostingComment(false);
+    }
+  }
+
+  async function handleDeleteComment(cmt: CommunityItemComment) {
+    if (deletingComment || !canDeleteComment(cmt) || confirmDeleteComment !== cmt.id) return;
+    setDeletingComment(true);
+    setCommentDeleteError("");
+    try {
+      await backend.communityDeleteComment(cmt.id);
+      removedComments.current.add(cmt.id);
+      setItemComments((old) => old.filter((c) => c.id !== cmt.id));
+      setConfirmDeleteComment(null);
+    } catch (error) {
+      setCommentDeleteError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDeletingComment(false);
+    }
+  }
+  const [claiming,setClaiming]=useState(false);
+  useEscapeLayer(claiming, () => setClaiming(false));
   async function refreshFeed() {
+    const request = ++lastRequest.current;
+    try {
     const res = await backend.communityListItems(catFilter === "All" ? null : catFilter, "local-device");
+    if(request!==lastRequest.current)return;
     setFeed(res);
-    if (res.identity) {
+    if (res.identity?.handle) {
       setInstantIdentity(res.identity);
       try {
         window.localStorage.setItem("voltgeist_cached_identity", JSON.stringify(res.identity));
@@ -607,11 +764,13 @@ export function CommunityPage({
         // ignore
       }
     }
-    onIdentityChanged?.(res.identity);
+    if(res.identity?.handle) onIdentityChanged?.(res.identity);
+    } catch(error) { if(request===lastRequest.current)setStatusNote(String(error)); }
   }
 
   useEffect(() => {
     let mounted = true;
+    if(initialIdentity!==undefined)return;
     void backend
       .getLocalCommunityIdentity()
       .then((id) => {
@@ -626,22 +785,32 @@ export function CommunityPage({
   }, []);
 
   async function refreshChat(channelId: string) {
-    const list = await backend.communityListChannelChat(channelId);
-    setMessages(list);
+    const request=++chatRequest.current;
+    try{
+      const list = await backend.communityListChannelChat(channelId);
+      if(request===chatRequest.current)setMessages(list.filter(m=>!removed.current.has(m.id)));
+    }catch(error){if(request===chatRequest.current)setStatusNote(String(error));}
   }
 
   useEffect(() => {
     void refreshFeed();
     void backend.communityPulse().catch(() => {});
     const pulseTimer = window.setInterval(() => {
-      void backend.communityPulse().catch(() => {});
+      if(!document.hidden)void refreshFeed();
     }, 35_000);
     return () => window.clearInterval(pulseTimer);
   }, [catFilter]);
 
   useEffect(() => {
+    setMessages([]);
+    setConfirmDelete(null);
+    setDeleteError("");
+    setReplyTo(null);
+    if(tab!=="chat")return;
     void refreshChat(activeChannel);
-  }, [activeChannel]);
+    const timer=setInterval(()=>{if(!document.hidden)void refreshChat(activeChannel)},8500);
+    return ()=>{clearInterval(timer);chatRequest.current++};
+  }, [activeChannel,tab]);
 
   useEffect(() => {
     if (liveTestSec <= 0) return;
@@ -651,6 +820,7 @@ export function CommunityPage({
 
   async function handleVote(itemId: string) {
     playCue("button");
+    if(!effectiveIdentity){setClaiming(true);return;}
     const res = await backend.communityVoteItem("local-device", itemId);
     setStatusNote(res.message);
     await refreshFeed();
@@ -707,6 +877,12 @@ export function CommunityPage({
           ],
     };
 
+    if(parsed.remaps && typeof parsed.remaps==="object" && !Array.isArray(parsed.remaps)){
+      next.remaps={...prev.remaps,...parsed.remaps};
+      if(typeof parsed.invertY==="boolean")next.invertY=parsed.invertY;
+      if(typeof parsed.swapSticks==="boolean")next.swapSticks=parsed.swapSticks;
+      if(parsed.turboHz && typeof parsed.turboHz==="object")next.turboHz={...prev.turboHz,...parsed.turboHz};
+    }
     if (isScreen && item.asset_url) {
       const looksAnimated =
         (item.media_type || "").toLowerCase() === "gif" ||
@@ -896,7 +1072,10 @@ export function CommunityPage({
       };
     }
 
-    if (isMacro && parsed.macros && typeof parsed.macros === "object") {
+    if(parsed.macroSettings && typeof parsed.macroSettings==="object"){
+      next.macroSettings={...prev.macroSettings,...parsed.macroSettings};
+    }
+    if (isMacro && parsed.macros && typeof parsed.macros === "object" && !Array.isArray(parsed.macros)) {
       next = {
         ...next,
         macros: {
@@ -935,53 +1114,11 @@ export function CommunityPage({
       return `Incompatible feature: "${item.title}" is an RGB lighting setup, which ${slot.display_name} does not support.`;
     }
 
-    // Universal curves, vibration/haptics, and universal-tagged setups work seamlessly across both EasySMX and GameSir
-    if (
-      !itemModel ||
-      itemModel === "all" ||
-      itemModel === "universal" ||
-      itemModel === "any" ||
-      kindLow.includes("curve") ||
-      kindLow.includes("analog") ||
-      kindLow.includes("vib") ||
-      kindLow.includes("hapt")
-    ) {
-      return null;
-    }
-
-    const activeIsGameSir = isGameSirModel(activeModel);
-    const itemIsGameSir =
-      isGameSirModel(itemModel) || itemModel === "gamesir_all" || itemModel.includes("gamesir");
-
-    // Brand-wide tags ("gamesir_all" / "easysmx_all") apply to every controller of that brand
-    if (itemModel === "gamesir_all") {
-      return activeIsGameSir
-        ? null
-        : `Incompatible controller: "${item.title}" is built for GameSir controllers and cannot be applied to ${slot.display_name}.`;
-    }
-    if (itemModel === "easysmx_all") {
-      return !activeIsGameSir
-        ? null
-        : `Incompatible controller: "${item.title}" is built for EasySMX controllers and cannot be applied to ${slot.display_name}.`;
-    }
-
-    // Cross-brand block for controller-specific hardware setups & macros
-    if (itemIsGameSir && !activeIsGameSir) {
-      return `Incompatible controller: "${item.title}" is built for ${formatModelLabel(itemModel)} and cannot be applied to ${slot.display_name}.`;
-    }
-    if (!itemIsGameSir && activeIsGameSir) {
-      return `Incompatible controller: "${item.title}" is built for ${formatModelLabel(itemModel)} and cannot be applied to ${slot.display_name}.`;
-    }
-
-    // Exact model check for brand-locked Full Setups or Macros (e.g., G7 SE vs G7 Pro 8K, X10 vs X20 Pro)
-    if (
-      (kindLow.includes("setup") || kindLow.includes("macro")) &&
-      itemModel !== activeModel
-    ) {
-      return `Incompatible setup: "${item.title}" targets ${formatModelLabel(itemModel)}, while your active pad is ${slot.display_name}.`;
-    }
-
-    return null;
+    if (["all","universal","any"].includes(itemModel)) return null;
+    if (!itemModel) return "This post has no controller information.";
+    if (itemModel===activeModel || (itemModel==="gamesir_all" && isGameSirModel(activeModel)) ||
+        (itemModel==="easysmx_all" && easyModels.has(activeModel))) return null;
+    return "Made for "+formatModelLabel(itemModel)+". Your controller is "+slot.display_name+".";
   }
 
   function applyCommunityItemToGameSirWorkspace(
@@ -1067,18 +1204,11 @@ export function CommunityPage({
     saveGameSirWorkspace(slot.model_id, nextWs);
     window.dispatchEvent(new CustomEvent("x20-gamesir-workspace-updated", { detail: { modelId: slot.model_id } }));
 
-    // Push live to connected GameSir 0xFFF0 HID pad (never touches EasySMX BLE)
-    if (flags.isRgb && gsSpec.lightingStyle === "cyclone_4zone") {
-      void backend.gamesirWriteLighting(nextWs.lightProfile, nextWs.lightPlaying, nextWs.freezeFrame).catch(() => {});
-    } else if (flags.isRgb && gsSpec.lightingStyle === "home_ring_8k") {
-      void backend.gamesirWriteHomeRing(nextWs.homeRing).catch(() => {});
-    } else {
-      const fullPayload = buildGameSirFullApplyPayload(slot.model_id, slot.eco_mode, nextCfg, nextWs);
-      void backend.gamesirApplyFullConfig(fullPayload).catch(() => {});
-    }
   }
 
   async function handleInstall(item: CommunityItem) {
+    if(!canPublish){setStatusNote("Connect a controller on the dashboard first.");return}
+    try{
     const incompatReason = checkCommunityCompatibility(item);
     if (incompatReason) {
       playCue("back");
@@ -1089,6 +1219,7 @@ export function CommunityPage({
 
     playCue("enter");
     const res = await backend.communityInstallItem("local-device", item.id);
+    if(!res.ok)throw Error(res.message);
     const resolvedItem: CommunityItem = {
       ...item,
       ...(res.item ?? {}),
@@ -1109,47 +1240,119 @@ export function CommunityPage({
 
     const computed = buildInstalledConfig(config, resolvedItem);
     const { next: nextCfg, targetCat, isRgb, isCurve, isScreen } = computed;
+    if(!effectiveIdentity?.handle?.trim())return;
+    if(isCurve){
+      const ws=isGameSirModel(slot.model_id)?loadGameSirWorkspace(slot.model_id):null;
+      sessionStorage.setItem(undoKey,JSON.stringify({curves:config.curves,gate:config.gate,index:ws?.activeBank,bank:ws?.banks[ws.activeBank]}));
+      refreshUndo(v=>v+1);
+    }
     onChange((prev) => buildInstalledConfig(prev, resolvedItem).next);
 
-    const activeIsGameSir = isGameSirModel(slot.model_id);
-    if (activeIsGameSir) {
-      applyCommunityItemToGameSirWorkspace(resolvedItem, nextCfg, { isRgb, isCurve });
-      if (isCurve && nextCfg.pcMode.enabled) {
-        void backend.configurePcMode(buildPcModeConfigPayload(nextCfg)).catch(() => {});
-      }
-    } else {
-      // Push installed RGB, Curves, Vibration, or Macros live to EasySMX controller & PC Mode
-      if (isRgb) {
-        void backend
-          .bleApplyLightingFast(nextCfg.rgb.colorHex, nextCfg.rgb.mode, nextCfg.rgb.brightness)
-          .catch(() => {});
-      }
-      if (!isScreen) {
-        void backend
-          .applyStudioConfig(slot.slot_index, buildStudioApplyPayload(nextCfg))
-          .catch(() => {});
-        if (isCurve && nextCfg.pcMode.enabled) {
-          void backend.configurePcMode(buildPcModeConfigPayload(nextCfg)).catch(() => {});
+    if(isGameSirModel(slot.model_id))applyCommunityItemToGameSirWorkspace(resolvedItem,nextCfg,{isRgb,isCurve});
+
+    let liveRgbNote: string | null = null;
+    if (isRgb && slot.has_rgb && !slot.eco_mode) {
+      if (isGameSirModel(slot.model_id)) {
+        const wsAfter = loadGameSirWorkspace(slot.model_id);
+        const gsSpec = getGameSirModelSpec(slot.model_id);
+        if (gsSpec?.lightingStyle === "home_ring_8k") {
+          const r = wsAfter.homeRing;
+          liveLighting(
+            slot.model_id,
+            {
+              mode: r.mode === 0 ? "Off" : r.mode === 3 ? "Rainbow" : r.mode === 4 ? "Colorful" : "Solid",
+              level: r.brightness,
+              dockMode: r.dock_led_mode,
+              dockLevel: r.dock_led_brightness,
+              colors: Object.fromEntries(r.quadrants.map((q, i) => ["q" + i, hslToHex(q.hue, q.sat, 54)])),
+            },
+            slot.slot_index
+          );
+          if (slot.connected) {
+            await backend.gamesirWriteHomeRing(r).catch(() => {});
+            liveRgbNote = `Applied "${resolvedItem.title}" to controller and 3D preview.`;
+          }
+        } else if (gsSpec?.lightingStyle === "cyclone_4zone") {
+          const a = wsAfter.lightProfile.animations[wsAfter.lightProfile.active_animation];
+          const f = a?.frames[0];
+          if (f && a) {
+            liveLighting(
+              slot.model_id,
+              {
+                mode: "Solid",
+                level: a.brightness,
+                colors: {
+                  left: rgbToHex(f.lower_left),
+                  right: rgbToHex(f.lower_right),
+                  home: rgbToHex(wsAfter.swapHomeProfileLed ? f.home : f.upper_right),
+                  profile: rgbToHex(wsAfter.swapHomeProfileLed ? f.upper_right : f.home),
+                },
+              },
+              slot.slot_index
+            );
+          }
+          if (slot.connected) {
+            await backend.gamesirWriteLighting(wsAfter.lightProfile, wsAfter.lightPlaying, wsAfter.freezeFrame).catch(() => {});
+            liveRgbNote = `Applied "${resolvedItem.title}" to controller and 3D preview.`;
+          }
+        }
+      } else {
+        liveLighting(
+          slot.model_id,
+          {
+            mode: nextCfg.rgb.mode,
+            level: nextCfg.rgb.brightness,
+            colors: { edge: nextCfg.rgb.colorHex },
+            batteryColors: nextCfg.rgb.batteryColors,
+          },
+          slot.slot_index
+        );
+        if (slot.connected) {
+          if (nextCfg.rgb.effect !== "none" && nextCfg.rgb.mode !== "Off") {
+            await backend
+              .bleStartRgbEffect({
+                effect: nextCfg.rgb.effect,
+                color_hex: nextCfg.rgb.colorHex,
+                palette: nextCfg.rgb.palette,
+                brightness: nextCfg.rgb.brightness,
+                speed: nextCfg.rgb.speed,
+                write_cap_hz: nextCfg.rgb.writeCap,
+                idle_timeout_sec: nextCfg.rgb.idleTimeoutSec,
+                audio_style: nextCfg.rgb.audioStyle,
+                audio_sensitivity: nextCfg.rgb.audioSensitivity,
+                beat_flash_boost: nextCfg.rgb.beatFlashBoost,
+              })
+              .catch(() => {});
+          } else {
+            await backend
+              .bleApplyLightingFast(nextCfg.rgb.colorHex, nextCfg.rgb.mode, nextCfg.rgb.brightness)
+              .catch(() => {});
+          }
+          liveRgbNote = `Applied "${resolvedItem.title}" to controller and 3D preview.`;
         }
       }
     }
 
     setStatusJumpCat(targetCat);
-    setStatusNote(
-      targetCat === "screen"
-        ? `Loaded "${resolvedItem.title}" into Screen Director.`
-        : targetCat === "rgb"
-          ? `Applied RGB "${resolvedItem.title}" (${nextCfg.rgb.mode} · ${nextCfg.rgb.colorHex} · ${nextCfg.rgb.brightness}%) to ${slot.display_name}.`
-          : targetCat === "curves"
-            ? `Applied Curve "${resolvedItem.title}" (DZ ${nextCfg.curves.r_stick.innerDeadzone}% · Outer ${nextCfg.curves.r_stick.outerFull}%) to ${slot.display_name}.`
-            : `Applied "${resolvedItem.title}" to ${slot.display_name}.`
-    );
-    await refreshFeed();
+    setStatusNote(liveRgbNote ?? ("Loaded " + resolvedItem.title + " in Studio. Review before applying."));
+    if(isScreen)onOpenStudioCategory?.("screen");
+    else await refreshFeed();
+    }catch(e){setStatusNote("Install failed. "+String(e))}
   }
 
   async function handleSendChat(e: FormEvent) {
     e.preventDefault();
-    if (!chatInput.trim()) return;
+    if (!chatInput.trim()||sending||sendLock.current) return;
+    const key=JSON.stringify([activeChannel,chatInput.trim(),replyTo?.id]);
+    if(lastSent.current.key===key && Date.now()-lastSent.current.time<15000){
+      setStatusNote("That message was just sent. Wait a moment before repeating it.");
+      return;
+    }
+    if(!effectiveIdentity){setClaiming(true);return;}
+    const request=++chatRequest.current;
+    sendLock.current=true;
+    setSending(true);
+    try {
     playCue("enter");
     const author = feed?.identity?.handle || "You";
     const list = await backend.communitySendChannelChat(
@@ -1159,82 +1362,81 @@ export function CommunityPage({
       replyTo?.author ?? null,
       replyTo?.body.slice(0, 64) ?? null
     );
-    setMessages(list);
-    setChatInput("");
+    if(request===chatRequest.current) setMessages(list.filter(m=>!removed.current.has(m.id)));
+    lastSent.current={key,time:Date.now()};
+    setChatInput(old=>old===chatInput?"":old);
     setReplyTo(null);
+    }catch(error){setStatusNote(String(error))}finally{sendLock.current=false;setSending(false)}
   }
 
   async function handleReact(messageId: string, emoji: string) {
     playCue("button");
-    await backend.communityReactChat(messageId, emoji);
-    await refreshChat(activeChannel);
+    if(!effectiveIdentity){setClaiming(true);return;}
+    const request=++chatRequest.current;
+    try{
+      const msg=await backend.communityReactChat(messageId, emoji);
+      if(request===chatRequest.current)setMessages(old=>old.map(m=>m.id===msg.id?msg:m));
+    } catch(e){setStatusNote(String(e))}
   }
 
+  const [registering,setRegistering]=useState(false);
   async function handleClaimHandle(e: FormEvent) {
     e.preventDefault();
-    if (!handleInput.trim()) return;
+    if (!handleInput.trim()||registering) return;
+    setRegistering(true);
     try {
       const id = await backend.communityClaimHandle(handleInput.trim());
-      playCue("enter");
+      ++lastRequest.current;
+      setInstantIdentity(id);
+      setClaiming(false);
       setHandleInput("");
       setFeed((prev) => (prev ? { ...prev, identity: id } : prev));
       onIdentityChanged?.(id);
-      setStatusNote(`Claimed @${id.handle} · ECDSA P-256 Vault synced (${id.recovery_key})`);
+      setStatusNote(`Claimed @${id.handle} · Saved in your local vault`);
       void refreshFeed();
     } catch (err) {
       setStatusNote(err instanceof Error ? err.message : String(err));
-    }
+    }finally{setRegistering(false);}
   }
 
   async function handleQuickPublish(e: FormEvent) {
     e.preventDefault();
-    if (!uploadTitle.trim()) return;
-    playCue("enter");
-    const basePayload = buildStudioApplyPayload(config) as unknown as Record<string, unknown>;
-    if (isGameSirModel(slot.model_id)) {
-      const ws = loadGameSirWorkspace(slot.model_id);
-      basePayload.gamesir = {
-        modelId: slot.model_id,
-        bank: ws.banks[ws.activeBank],
-        lightProfile: ws.lightProfile,
-        homeRing: ws.homeRing,
-      };
-    }
-    const payload = JSON.stringify(basePayload);
-    const res = await backend.communityUploadItem(
-      "local-device",
-      catFilter === "All" ? "Full Setup" : catFilter,
-      uploadTitle.trim(),
-      feed?.identity?.handle || "Local Maker",
-      uploadGame.trim() || "General",
-      payload,
-      uploadTargetModel || slot.model_id,
-      config.pcMode.enabled ? "pc_mode" : "native"
-    );
-    setUploadTitle("");
-    setUploadGame("");
-    setStatusNote(res.message);
-    await refreshFeed();
+    if(pending)return;
+    if(!effectiveIdentity){setClaiming(true);return;}
+    if(uploadTitle.trim().length < 3){setStatusNote("Enter a title of at least three characters.");return;}
+    setPending(true);
+    try {
+      const kind = catFilter==="All"?"Full Setup":catFilter;
+      const curves={curves:config.curves};
+      const macros={macros:config.macros,macroSettings:config.macroSettings};
+      const rgb={rgb_color_hex:config.rgb.colorHex,rgb_mode:config.rgb.mode,rgb_brightness_pct:config.rgb.brightness,rgb_speed:config.rgb.speed};
+      const vibration={vibration:config.vibration};
+      const data:Record<string,unknown> = kind==="Analog Curve"?curves:kind==="Macro"?macros:
+        kind==="RGB Lighting"?rgb:kind==="Vibration"?vibration:kind==="Screen Art"?{}:
+        {...curves,...macros,...rgb,...vibration,remaps:config.remaps,turboHz:config.turboHz,invertY:config.invertY,swapSticks:config.swapSticks};
+      if(kind==="Screen Art"){
+        const url=config.screen.customImageUrl;
+        if(!slot.has_screen||!url?.startsWith("data:image/"))throw Error("Choose your own image, GIF or video in Screen first.");
+        Object.assign(data,await prepareScreenPost(url,config.screen));
+      }
+      const result = await backend.communityUploadItem("local-device",kind,uploadTitle.trim(),effectiveIdentity.handle,
+        uploadGame.trim()||"General",JSON.stringify(data),slot.model_id,config.pcMode.enabled?"pc_mode":"native");
+      setStatusNote(result.message);
+      if(result.ok){setUploadTitle("");setUploadGame("");await refreshFeed();}
+    }catch(error){setStatusNote(String(error))}finally{setPending(false)}
   }
 
-  const myHandle = feed?.identity?.handle?.replace(/^@/, "").toLowerCase() ?? "";
+  const myHandle = effectiveIdentity?.handle?.replace(/^@/, "").toLowerCase() ?? "";
   const isItemMine = (author: string) =>
     Boolean(myHandle && author.replace(/^@/, "").toLowerCase() === myHandle);
 
   const filteredItems = (feed?.items ?? [])
     .filter((item) => {
       const normItemModel = (item.target_model || "").trim().toLowerCase().replace(/-/g, "_");
-      if (modelFilter === "gamesir_all") {
-        if (!isGameSirModel(normItemModel) && normItemModel !== "gamesir_all" && !normItemModel.includes("gamesir")) {
-          return false;
-        }
-      } else if (modelFilter === "easysmx_all") {
-        if (isGameSirModel(normItemModel) || normItemModel === "gamesir_all" || normItemModel.includes("gamesir")) {
-          return false;
-        }
-      } else if (modelFilter !== "all" && normItemModel !== modelFilter) {
-        return false;
-      }
+      if (modelFilter==="gamesir_all") { if(!isGameSirModel(normItemModel))return false }
+      else if (modelFilter==="easysmx_all"){ if(!easyModels.has(normItemModel))return false }
+      else if (modelFilter==="eightbitdo_all"){ if(!normItemModel.startsWith("eightbitdo_"))return false }
+      else if (modelFilter!=="all"&&normItemModel!==modelFilter)return false;
       if (modeFilter !== "all" && item.target_mode !== modeFilter) return false;
       if (
         tab === "saved" &&
@@ -1260,12 +1462,23 @@ export function CommunityPage({
     })
     .sort((a, b) => (sortBy === "installs" ? b.installs - a.installs : b.votes - a.votes));
 
+  const online=!!feed && !/offline|cache|error|failed/i.test(feed.sync_mode||"");
+  const [games,setGames]=useState<string[]>([]);
+  useEffect(()=>{
+    let valid=true;
+    setGames([]);
+    if(uploadGame.trim().length<3)return;
+    const timer=setTimeout(()=>{void backend.searchGameDatabases(uploadGame.trim()).then(rows=>{
+      if(valid)setGames([...new Set(rows.map(r=>r.title))].slice(0,10))
+    }).catch(()=>{})},550);
+    return()=>{valid=false;clearTimeout(timer)}
+  },[uploadGame]);
   const publicChannelCount = CHAT_CHANNELS.length;
-  const handleLocked = feed !== null && !effectiveIdentity;
+  const handleLocked = !effectiveIdentity?.handle?.trim();
 
   return (
     <div
-      data-testid="community-workbench"
+      data-testid="community-workbench" className={variant==="ps5"?"communityDesk":undefined}
       style={{
         position: "relative",
         flex: 1,
@@ -1276,6 +1489,7 @@ export function CommunityPage({
         gap: 10,
       }}
     >
+      {!handleLocked&&sessionStorage.getItem(undoKey)&&<button key={undoRevision} className={chipCls} onClick={undoCurve}>Revert community curves</button>}
       {handleLocked && (
         <div
           data-testid="community-handle-gate"
@@ -1324,13 +1538,13 @@ export function CommunityPage({
               </svg>
             </div>
             <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD", textTransform: "uppercase" }}>
-              ECDSA P-256 Identity Required
+              Voltgeist Workshop
             </div>
             <h2 style={{ fontFamily: "var(--font-display)", fontSize: 23, fontWeight: 700, color: "#FFFFFF" }}>
-              Claim your Community Handle
+              {tr(language,"handleRequiredTitle")}
             </h2>
             <p style={{ fontSize: 13, color: "rgba(210, 224, 245, 0.78)", lineHeight: 1.55 }}>
-              Community Workshop, live channels, setup requests, and cloud publishing are locked until you claim a free passwordless handle (3 to 24 characters). Already registered users unlock automatically.
+              {tr(language,"handleRequiredBody")}
             </p>
             <form
               onSubmit={(e) => void handleClaimHandle(e)}
@@ -1341,9 +1555,9 @@ export function CommunityPage({
                 data-testid="community-gate-handle-input"
                 value={handleInput}
                 onChange={(e) => setHandleInput(e.target.value)}
-                placeholder="Choose handle (e.g. AmjadXCTL)..."
+                placeholder="Choose a handle…"
                 minLength={3}
-                maxLength={24}
+                maxLength={20}
                 style={{
                   flex: 1,
                   height: 42,
@@ -1357,13 +1571,14 @@ export function CommunityPage({
               />
               <button
                 type="submit"
-                data-testid="community-gate-claim-btn"
+                disabled={registering} data-testid="community-gate-claim-btn"
                 className={activeChipCls}
                 style={{ height: 42, padding: "0 20px", fontSize: 13 }}
               >
-                Claim &amp; Unlock
+                {tr(language,"claimHandle")}
               </button>
             </form>
+            
             {statusNote && (
               <div style={{ fontSize: 12, color: "#FCA5A5", fontWeight: 600 }}>{statusNote}</div>
             )}
@@ -1371,7 +1586,7 @@ export function CommunityPage({
         </div>
       )}
 
-      <div
+      <div inert={handleLocked} aria-disabled={handleLocked}
         style={{
           flex: 1,
           minHeight: 0,
@@ -1386,7 +1601,7 @@ export function CommunityPage({
       >
       {/* Top Community Header Bar: 5 Tabs + Online Counter + Identity Vault */}
       <div
-        className={cardCls}
+        className={cardCls+" communityNav"}
         style={{
           borderRadius: 16,
           padding: "10px 16px",
@@ -1411,7 +1626,7 @@ export function CommunityPage({
             <button
               key={t.id}
               type="button"
-              data-testid={`community-tab-${t.id}`}
+              data-testid={`community-tab-${t.id}`} aria-current={tab===t.id}
               onClick={() => {
                 playCue("nav");
                 setTab(t.id);
@@ -1444,20 +1659,26 @@ export function CommunityPage({
             );
             return (
               <span
-                data-testid="community-online-count"
+                data-testid="community-online-count" hidden={!online}
                 style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#6EE7B7", fontWeight: 600 }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: "#34D399", boxShadow: "0 0 8px rgba(52,211,153,0.75)" }} />
-                {displayOnline} Online
+                {online?displayOnline+" online":""}
               </span>
             );
           })()}
+          {adminUid && effectiveIdentity?.uid===adminUid && (
+            <button type="button" className={chipCls} style={{height:30,padding:"0 12px"}} data-testid="workshop-admin" onClick={async()=>{
+              if(await backend.communityAdminVisible())await backend.openExternalUrl("https://workshop.voltgeist.app/admin");
+              else setAdminUid("");
+            }}>Admin ↗</button>
+          )}
           <button
             type="button"
             data-testid="community-vault-btn"
             onClick={() => {
               playCue("nav");
-              setVaultOpen(true);
+              if(effectiveIdentity)setVaultOpen(true);else setClaiming(true);
             }}
             className={activeChipCls}
             style={{ height: 30, padding: "0 13px", fontSize: 11.5, display: "inline-flex", alignItems: "center", gap: 6 }}
@@ -1472,10 +1693,10 @@ export function CommunityPage({
                     style={{ width: 16, height: 16, objectFit: "contain" }}
                   />
                 )}
-                <span>@{effectiveIdentity.handle} · Profile &amp; Badges ({effectiveIdentity.badges.length})</span>
+                <span>@{effectiveIdentity.handle} · {tr(language,"profile")} ({effectiveIdentity.badges.length})</span>
               </>
             ) : (
-              "Claim Handle (P-256 Vault)"
+              tr(language,"claimHandle")
             )}
           </button>
         </div>
@@ -1483,7 +1704,7 @@ export function CommunityPage({
 
       {/* Owner Announcement Strip */}
       <div
-        className={subCls}
+        className={subCls+" communityBanner"}
         style={{
           padding: "7px 14px",
           borderRadius: 12,
@@ -1496,8 +1717,8 @@ export function CommunityPage({
         }}
       >
         <span>
-          <strong style={{ color: "#93C5FD" }}>Workshop Live:</strong>{" "}
-          {feed?.sync_mode ?? "Connected"} · Click any creation to visually inspect RGB strips, curves, 160x80 screen art, or run a 5s Live Test.
+          <strong style={{ color: "#93C5FD" }}>Workshop</strong>{" "}
+          {!feed?"Connecting…":online?"Connected":"Offline"} {!online&&<button type="button" onClick={()=>void refreshFeed()}>Retry</button>}
         </span>
         {statusNote && (
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1527,7 +1748,7 @@ export function CommunityPage({
             flex: 1,
             minHeight: 0,
             display: "grid",
-            gridTemplateColumns: "224px minmax(0, 1fr)",
+            gridTemplateColumns: "clamp(200px,18vw,310px) minmax(0, 1fr)",
             gap: 14,
           }}
         >
@@ -1560,9 +1781,9 @@ export function CommunityPage({
               <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", color: "#93B4E8" }}>HARDWARE</div>
               <select value={modelFilter} onChange={(e) => setModelFilter(e.target.value)} aria-label="Filter by hardware model" style={{ height: 30, padding: "0 8px", borderRadius: 8, backgroundColor: "#0B152B", border: "1px solid rgba(138,175,235,0.22)", color: "#FFFFFF", fontSize: 11.5 }}>
                 <option value="all">All Controllers</option>
-                <option value="gamesir_all">All GameSir (5 Models)</option>
-                <option value="easysmx_all">All EasySMX (7 Models)</option>
-                <optgroup label="GameSir">
+                <option value="gamesir_all">All GameSir</option>
+                <option value="easysmx_all">All EasySMX</option>
+                <option value="eightbitdo_all">All 8BitDo</option><optgroup label="GameSir">
                   <option value="gamesir_g7_pro_8k">GameSir G7 Pro 8K</option>
                   <option value="gamesir_g7_pro">GameSir G7 Pro</option>
                   <option value="gamesir_cyclone_2">GameSir Cyclone 2</option>
@@ -1576,42 +1797,23 @@ export function CommunityPage({
                   <option value="d10">EasySMX D10</option>
                   <option value="x15">EasySMX X15</option>
                   <option value="x10">EasySMX X10</option>
+                <option value="x01">EasySMX X01</option><option value="x05_pro">EasySMX X05 Pro</option>
+                </optgroup><optgroup label="8BitDo">{eightbitdoModels.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+                </optgroup><optgroup label="Other"><option value="generic_xinput">Xbox / XInput</option><option value="generic_keylinker">Keylinker</option>
                 </optgroup>
               </select>
               <select value={modeFilter} onChange={(e) => setModeFilter(e.target.value)} aria-label="Filter by mode" style={{ height: 30, padding: "0 8px", borderRadius: 8, backgroundColor: "#0B152B", border: "1px solid rgba(138,175,235,0.22)", color: "#FFFFFF", fontSize: 11.5 }}>
-                <option value="all">native + pc_mode</option>
-                <option value="native">native</option>
-                <option value="pc_mode">pc_mode</option>
+                <option value="all">All modes</option>
+                <option value="native">On controller</option>
+                <option value="pc_mode">PC Mode</option>
               </select>
             </div>
 
-            <div>
-              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", color: "#93B4E8", marginBottom: 5 }}>CATEGORIES</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-                {COMMUNITY_CATEGORIES.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setCatFilter(c)}
-                    style={{
-                      height: 28,
-                      padding: "0 10px",
-                      borderRadius: 7,
-                      textAlign: "left",
-                      cursor: "pointer",
-                      fontSize: 12,
-                      fontWeight: catFilter === c ? 700 : 500,
-                      color: catFilter === c ? "#FFFFFF" : "#A9B6C8",
-                      background: catFilter === c ? "rgba(59, 130, 246, 0.24)" : "transparent",
-                      border: "none",
-                      borderLeft: catFilter === c ? "2.5px solid #60A5FA" : "2.5px solid transparent",
-                    }}
-                  >
-                    {c === "All" ? "All Creations" : c}
-                  </button>
-                ))}
-              </div>
-            </div>
+            <label className="creationKind">Category
+              <select value={catFilter} onChange={e=>setCatFilter(e.target.value as typeof catFilter)}>
+                {COMMUNITY_CATEGORIES.map(c=><option key={c} value={c}>{c==="All"?"All creations":uiText(c)}</option>)}
+              </select>
+            </label>
 
             <div>
               <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.08em", color: "#93B4E8", marginBottom: 5 }}>FEED SCOPE</div>
@@ -1660,8 +1862,8 @@ export function CommunityPage({
           <div style={{ display: "flex", flexDirection: "column", gap: 10, minHeight: 0 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>
               <span>
-                <strong style={{ color: "#FFFFFF" }}>{modelFilter === "all" ? "All Models" : modelFilter.toUpperCase()} ({modeFilter})</strong>
-                <span style={{ color: "#8EA5C7", marginLeft: 8 }}>· {filteredItems.length} setups</span>
+                <strong style={{ color: "#FFFFFF" }}>{modelFilter==="all"?"All controllers":modelFilter==="eightbitdo_all"?"All 8BitDo":formatModelLabel(modelFilter)}</strong>
+                <span style={{ color: "#8EA5C7", marginLeft: 8 }}>· {filteredItems.length} creations</span>
               </span>
               <button type="button" onClick={() => void refreshFeed()} className={chipCls} style={{ height: 26, padding: "0 12px", fontSize: 11.5 }}>
                 Refresh
@@ -1689,7 +1891,7 @@ export function CommunityPage({
                   <div style={{ fontSize: 12.5, color: "#9BB0CC", maxWidth: 420 }}>
                     {tab === "saved"
                       ? "Click Install or Upvote on any creation in Browse to bookmark it here, or publish your active draft below."
-                      : "Clear your search or switch hardware/category filters to view all live Cloudflare Workshop items."}
+                      : "Check your connection or change your search and filters."}
                   </div>
                 </div>
               ) : (
@@ -1722,7 +1924,7 @@ export function CommunityPage({
                   return (
                     <div
                       key={item.id}
-                      className={cardCls}
+                      className={cardCls+" communityStory"}
                       style={{
                         borderRadius: 16,
                         padding: 14,
@@ -1766,9 +1968,7 @@ export function CommunityPage({
                               <span style={{ fontSize: 9.5, fontFamily: "monospace", color: "#CBD8EE" }}>{rgbHex}</span>
                             </div>
                           ) : (
-                            <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: "0.08em", color: "#E0E7FF", textAlign: "center", padding: "0 6px" }}>
-                              {tagText}
-                            </span>
+                            <SetupCover name={item.game_tag && item.game_tag!=="General"?item.game_tag:item.title}/>
                           )}
                         </div>
 
@@ -1816,7 +2016,7 @@ export function CommunityPage({
                             {tagText}
                           </span>
                           <span style={{ fontSize: 9.5, fontWeight: 600, color: isGameSirModel(item.target_model) || item.target_model === "gamesir_all" ? "#FCA5A5" : "rgba(186, 206, 238, 0.72)" }}>
-                            {formatModelLabel(item.target_model)}
+                            Made for {formatModelLabel(item.target_model)}
                           </span>
                         </div>
                       </div>
@@ -1849,37 +2049,13 @@ export function CommunityPage({
               )}
             </div>
 
-            <form onSubmit={(e) => void handleQuickPublish(e)} className={subCls} style={{ padding: "8px 12px", borderRadius: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
-              <span style={{ fontSize: 11.5, fontWeight: 700, color: "#E2ECFA", whiteSpace: "nowrap" }}>Share Active Draft:</span>
-              <input type="text" data-testid="community-publish-title" value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} placeholder="Creation title..." style={{ flex: 1, minWidth: 150, height: 28, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.16)", backgroundColor: "rgba(0,0,0,0.45)", color: "#FFFFFF", fontSize: 12 }} />
-              <input type="text" value={uploadGame} onChange={(e) => setUploadGame(e.target.value)} placeholder="Game tag" style={{ width: 120, height: 28, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.16)", backgroundColor: "rgba(0,0,0,0.45)", color: "#FFFFFF", fontSize: 12 }} />
-              <select
-                data-testid="community-publish-model"
-                value={uploadTargetModel}
-                onChange={(e) => setUploadTargetModel(e.target.value)}
-                aria-label="Target controller for upload"
-                style={{ height: 28, padding: "0 8px", borderRadius: 8, backgroundColor: "#0B152B", border: "1px solid rgba(255,255,255,0.16)", color: "#FFFFFF", fontSize: 11.5 }}
-              >
-                <option value="universal">Universal (All Pads)</option>
-                <option value="gamesir_all">All GameSir</option>
-                <optgroup label="GameSir">
-                  <option value="gamesir_g7_pro_8k">GameSir G7 Pro 8K</option>
-                  <option value="gamesir_g7_pro">GameSir G7 Pro</option>
-                  <option value="gamesir_cyclone_2">GameSir Cyclone 2</option>
-                  <option value="gamesir_tarantula_pro_8k">GameSir Tarantula Pro 8K</option>
-                  <option value="gamesir_g7_se">GameSir G7 SE</option>
-                </optgroup>
-                <optgroup label="EasySMX">
-                  <option value="x20_pro">EasySMX X20 Pro</option>
-                  <option value="x20">EasySMX X20</option>
-                  <option value="x10">EasySMX X10</option>
-                  <option value="d10">EasySMX D10</option>
-                  <option value="dune">EasySMX Dune 8K</option>
-                  <option value="x15">EasySMX X15</option>
-                </optgroup>
-              </select>
-              <button type="submit" data-testid="community-publish-btn" className={activeChipCls} style={{ height: 28, padding: "0 14px", fontSize: 11.5 }}>Publish</button>
-            </form>
+            {canPublish?<form onSubmit={(e) => void handleQuickPublish(e)} className={subCls} style={{ padding: "8px 12px", borderRadius: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 700, color: "#E2ECFA", whiteSpace: "nowrap" }}>{tr(language,"share")}</span>
+              <input type="text" autoFocus={!!draftTitle} maxLength={80} data-testid="community-publish-title" value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} placeholder="Creation title..." style={{ flex: 1, minWidth: 150, height: 28, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.16)", backgroundColor: "rgba(0,0,0,0.45)", color: "#FFFFFF", fontSize: 12 }} />
+              <input type="text" value={uploadGame} onChange={(e) => setUploadGame(e.target.value)} list="vg-games" placeholder="Game title" style={{ width: 120, height: 28, padding: "0 10px", borderRadius: 8, border: "1px solid rgba(255,255,255,0.16)", backgroundColor: "rgba(0,0,0,0.45)", color: "#FFFFFF", fontSize: 12 }} />
+              <datalist id="vg-games">{games.map(g=><option key={g} value={g}/>)}</datalist><span data-testid="community-publish-model" style={{fontSize:12}}>{slot.display_name} · {catFilter==="All"?"Full Setup":catFilter}</span>
+              <button type="submit" disabled={pending} data-testid="community-publish-btn" className={activeChipCls} style={{ height: 28, padding: "0 14px", fontSize: 11.5 }}>{pending?"Submitting…":tr(language,"publish")}</button>
+            </form>:<p style={{fontSize:12,color:"#cbd5e1"}}>Connect a controller on the dashboard to share its setup.</p>}
           </div>
         </div>
       )}
@@ -1939,8 +2115,26 @@ export function CommunityPage({
           {/* Col 2: Live Public Channel Feed + Quoted Replies + Emoji Reactions */}
           <section className={cardCls} style={{ borderRadius: 16, padding: 14, display: "flex", flexDirection: "column", gap: 10, minHeight: 0 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 8, borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-              <div style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF" }}>
-                # {activeChannel.replace(/^dm:.*/, "general")}
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF" }}>
+                  # {activeChannel.replace(/^dm:.*/, "general")}
+                </div>
+                {isVerifiedAdmin && (
+                  <span
+                    data-testid="chat-admin-mod-badge"
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      padding: "2px 8px",
+                      borderRadius: 999,
+                      background: "rgba(250, 204, 21, 0.16)",
+                      border: "1px solid rgba(250, 204, 21, 0.42)",
+                      color: "#FDE68A",
+                    }}
+                  >
+                    Admin Moderation
+                  </span>
+                )}
               </div>
               <span style={{ fontSize: 11.5, color: "rgba(255,255,255,0.58)" }}>{messages.length} messages</span>
             </div>
@@ -1952,7 +2146,16 @@ export function CommunityPage({
                 </div>
               ) : (
                 messages.map((msg) => (
-                  <div key={msg.id} className={subCls} style={{ padding: "10px 12px", borderRadius: 12, display: "flex", flexDirection: "column", gap: 5 }}>
+                  <div key={msg.id} data-testid={`chat-msg-${msg.id}`} className={subCls} style={{ padding: "10px 12px", borderRadius: 12, display: "flex", flexDirection: "column", gap: 5 }}>
+                    {confirmDelete===msg.id && canDelete(msg) && (
+                      <div role="alert" style={{display:"flex",alignItems:"center",flexWrap:"wrap",gap:9,fontSize:12,color:"#ffced0"}}>
+                        {deleteError || (isVerifiedAdmin && !isOwnAuthor(msg.author_uid, msg.author)
+                          ? `Delete @${msg.author}'s message for everyone? (Admin)`
+                          : "Delete this message for everyone? This cannot be undone.")}
+                        <button autoFocus type="button" className={chipCls} disabled={deleting} onClick={()=>setConfirmDelete(null)}>Cancel</button>
+                        <button type="button" className={chipCls} disabled={deleting} style={{background:"#923542",color:"white"}} onClick={()=>void deleteChat(msg)}>{deleting?"Deleting…":"Delete for everyone"}</button>
+                      </div>
+                    )}
                     {msg.reply_to_author && (
                       <div style={{ fontSize: 11, color: "#93C5FD", paddingLeft: 8, borderLeft: "2px solid #60A5FA" }}>
                         Replying to @{msg.reply_to_author}: "{msg.reply_to_snippet}"
@@ -1960,23 +2163,31 @@ export function CommunityPage({
                     )}
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <img
-                          src={`/badges/${msg.badge_id || "badge-og-v0026"}.png`}
-                          alt=""
-                          onError={(e) => {
-                            e.currentTarget.style.display = "none";
-                          }}
-                          style={{ width: 18, height: 18, objectFit: "contain" }}
-                        />
+<MemberPortrait uid={msg.author_uid||feed?.members.find(m=>m.handle===msg.author)?.uid||""} url={feed?.members.find(m=>msg.author_uid?m.uid===msg.author_uid:m.handle===msg.author)?.pfp_url} badge={msg.badge_id}/>
                         <strong style={{ fontSize: 13, color: msg.role_color || "#FFFFFF" }}>{msg.author}</strong>
                         <span style={{ fontSize: 10, padding: "1px 6px", borderRadius: 999, backgroundColor: "rgba(255,255,255,0.1)", color: "#DCEBFF" }}>
                           {msg.role_label}
                         </span>
                         <span style={{ fontSize: 10.5, color: "rgba(255,255,255,0.48)" }}>{msg.sent_at}</span>
                       </div>
+                      <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                      {canDelete(msg) && confirmDelete!==msg.id && (
+                        <button
+                          type="button"
+                          data-testid={`chat-delete-${msg.id}`}
+                          className={chipCls}
+                          disabled={deleting}
+                          title={isVerifiedAdmin && !isOwnAuthor(msg.author_uid, msg.author) ? "Delete message as Admin" : "Delete your message"}
+                          style={{height:24,padding:"0 10px",fontSize:11,color:"#ffb3b5"}}
+                          onClick={()=>{setDeleteError("");setConfirmDelete(msg.id)}}
+                        >
+                          Delete
+                        </button>
+                      )}
                       <button type="button" onClick={() => setReplyTo(msg)} className={chipCls} style={{ height: 22, padding: "0 8px", fontSize: 10 }}>
                         Reply
                       </button>
+                      </div>
                     </div>
                     <div style={{ fontSize: 13, color: "#EDF2F8", lineHeight: 1.45 }}>{msg.body}</div>
                     <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 2 }}>
@@ -2033,7 +2244,8 @@ export function CommunityPage({
                 title="Refresh member list from Cloudflare D1"
                 onClick={() => {
                   playCue("nav");
-                  void backend.communitySyncOnline(true).then(() => refreshFeed());
+                  if(feed?.sync_mode.startsWith("Offline"))setStatusNote("Turn off Work Offline in Settings to refresh members.");
+                  else void backend.communitySyncOnline(true).then(() => refreshFeed()).catch(e=>setStatusNote(String(e)));
                 }}
                 style={{
                   border: "1px solid rgba(255,255,255,0.14)",
@@ -2069,7 +2281,7 @@ export function CommunityPage({
                 onClick={() => {
                   if (isSelfOnline) {
                     playCue("nav");
-                    setVaultOpen(true);
+                    if(effectiveIdentity)setVaultOpen(true);else setClaiming(true);
                   }
                 }}
                 style={{
@@ -2083,35 +2295,13 @@ export function CommunityPage({
                 }}
               >
                 <span style={{ width: 8, height: 8, borderRadius: "50%", backgroundColor: memberOnline ? "#34D399" : "#64748B", boxShadow: memberOnline ? "0 0 7px rgba(52,211,153,0.75)" : undefined, flexShrink: 0 }} />
-                {m.pfp_url ? (
-                  <img
-                    src={m.pfp_url}
-                    alt={m.handle}
-                    style={{ width: 22, height: 22, borderRadius: "50%", objectFit: "cover", flexShrink: 0 }}
-                  />
-                ) : (
-                  <img
-                    src={`/badges/${m.badge_id || "badge-og-v0026"}.png`}
-                    alt=""
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                    style={{ width: 18, height: 18, objectFit: "contain", flexShrink: 0 }}
-                  />
-                )}
+<MemberPortrait uid={m.uid} url={m.pfp_url} badge={m.badge_id}/>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                     <span style={{ fontSize: 12, fontWeight: 700, color: m.role_color || "#FFFFFF", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       @{m.handle}
                     </span>
-                    {m.badge_id && m.pfp_url && (
-                      <img
-                        src={`/badges/${m.badge_id}.png`}
-                        alt=""
-                        onError={(e) => { e.currentTarget.style.display = "none"; }}
-                        style={{ width: 14, height: 14, objectFit: "contain", flexShrink: 0 }}
-                      />
-                    )}
+
                   </div>
                   <div style={{ fontSize: 10, color: "rgba(255,255,255,0.58)" }}>
                     {m.role_label} · {m.uploads} uploads{badgeCount > 0 ? ` · ${badgeCount} badges` : ""}
@@ -2139,7 +2329,7 @@ export function CommunityPage({
               <div className={subCls} style={{ padding: "18px 16px", borderRadius: 14, display: "flex", flexDirection: "column", gap: 6 }}>
                 <div style={{ fontSize: 14, fontWeight: 700, color: "#FFFFFF" }}>No open setup requests on the live server yet</div>
                 <div style={{ fontSize: 12, color: "#9BB0CC", lineHeight: 1.45 }}>
-                  Connected live to <code>{feed?.worker_url ?? "api.voltgeist.app"}</code>. Post a request on the right for any game, stick curve, or 160x80 screen animation.
+                  {online?"Request a setup, curve or screen animation.":"Reconnect to Workshop to submit a request."}
                 </div>
               </div>
             ) : (
@@ -2162,6 +2352,10 @@ export function CommunityPage({
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (handleLocked) {
+                setClaiming(true);
+                return;
+              }
               if (!reqTitle.trim()) return;
               playCue("enter");
               setStatusNote(`Request "${reqTitle.trim()}" staged for ${reqModel.toUpperCase()} (${reqGame.trim() || "General"}).`);
@@ -2234,18 +2428,7 @@ export function CommunityPage({
                 <div key={m.uid} className={subCls} style={{ padding: "10px 14px", borderRadius: 12, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                     <span style={{ width: 24, fontSize: 14, fontWeight: 800, color: idx === 0 ? "#FACC15" : "#93C5FD" }}>#{idx + 1}</span>
-                    {m.pfp_url ? (
-                      <img src={m.pfp_url} alt={m.handle} style={{ width: 28, height: 28, borderRadius: "50%", objectFit: "cover" }} />
-                    ) : (
-                      <img
-                        src={`/badges/${m.badge_id}.png`}
-                        alt=""
-                        onError={(e) => {
-                          e.currentTarget.style.display = "none";
-                        }}
-                        style={{ width: 24, height: 24, objectFit: "contain" }}
-                      />
-                    )}
+<MemberPortrait uid={m.uid} url={m.pfp_url} badge={m.badge_id}/>
                     <div>
                       <div style={{ fontSize: 14, fontWeight: 700, color: m.role_color || "#FFFFFF" }}>@{m.handle}</div>
                       <div style={{ fontSize: 11, color: "rgba(255,255,255,0.62)" }}>
@@ -2279,8 +2462,7 @@ export function CommunityPage({
               </div>
             </div>
             <div className={subCls} style={{ padding: 12, borderRadius: 12, fontSize: 11.5, color: "#9BB0CC", lineHeight: 1.45 }}>
-              <div style={{ fontWeight: 700, color: "#93C5FD", marginBottom: 4 }}>Cloudflare Worker Endpoint</div>
-              <code style={{ fontSize: 10.5, wordBreak: "break-all" }}>{feed?.worker_url ?? "https://api.voltgeist.app"}</code>
+              {online?"Workshop rankings":"Offline · Saved rankings"}
             </div>
           </aside>
         </div>
@@ -2306,9 +2488,9 @@ export function CommunityPage({
             }}
           >
           <div
-            className={cardCls}
+            className={`${cardCls} scroll-clean`}
             onClick={(e) => e.stopPropagation()}
-            style={{ width: "min(780px, 100%)", padding: 22, borderRadius: 22, display: "flex", flexDirection: "column", gap: 14 }}
+            style={{ width: "min(780px, 100%)", maxHeight: "90vh", overflowY: "auto", padding: 22, borderRadius: 22, display: "flex", flexDirection: "column", gap: 14 }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
               <div>
@@ -2357,7 +2539,7 @@ export function CommunityPage({
                       </foreignObject>
                     </svg>
                   </>
-                ) : (
+                ) : inspectItem.kind.toLowerCase().includes("rgb") ? (
                   <>
                     <div style={{ fontSize: 11, fontWeight: 700, color: "#93C5FD" }}>RGB STRIPS PREVIEW</div>
                     <RgbStripsCanvas
@@ -2368,7 +2550,7 @@ export function CommunityPage({
                       height={160}
                     />
                   </>
-                )}
+                ): <SetupCover name={inspectItem.game_tag && inspectItem.game_tag!=="General"?inspectItem.game_tag:inspectItem.title}/>}
               </div>
 
               <div className={subCls} style={{ padding: 14, borderRadius: 14, display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 8 }}>
@@ -2387,6 +2569,139 @@ export function CommunityPage({
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Community Comments on this creation (Users delete own; Admin deletes all) */}
+            <div
+              data-testid="community-comments-section"
+              className={subCls}
+              style={{ padding: 14, borderRadius: 14, display: "flex", flexDirection: "column", gap: 10 }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 700, color: "#93C5FD", letterSpacing: "0.06em", textTransform: "uppercase" }}>
+                  Comments ({itemComments.length})
+                </div>
+                {isVerifiedAdmin && (
+                  <span style={{ fontSize: 10, fontWeight: 700, color: "#FDE68A" }}>
+                    Admin: can delete any comment
+                  </span>
+                )}
+              </div>
+
+              <div className="scroll-clean" style={{ maxHeight: 190, overflowY: "auto", display: "flex", flexDirection: "column", gap: 7 }}>
+                {commentsLoading ? (
+                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.58)" }}>Loading comments…</div>
+                ) : itemComments.length === 0 ? (
+                  <div style={{ fontSize: 12, color: "rgba(255,255,255,0.58)" }}>
+                    No comments yet. Leave feedback on this setup below.
+                  </div>
+                ) : (
+                  itemComments.map((cmt) => (
+                    <div
+                      key={cmt.id}
+                      data-testid={`comment-row-${cmt.id}`}
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: 10,
+                        background: "rgba(255,255,255,0.035)",
+                        border: "1px solid rgba(255,255,255,0.08)",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 4,
+                      }}
+                    >
+                      {confirmDeleteComment === cmt.id && canDeleteComment(cmt) && (
+                        <div role="alert" style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, fontSize: 11.5, color: "#ffced0" }}>
+                          {commentDeleteError || (isVerifiedAdmin && !isOwnAuthor(cmt.author_uid, cmt.author)
+                            ? `Delete @${cmt.author}'s comment for everyone? (Admin)`
+                            : "Delete your comment for everyone? This cannot be undone.")}
+                          <button type="button" className={chipCls} disabled={deletingComment} onClick={() => setConfirmDeleteComment(null)}>
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`comment-confirm-delete-${cmt.id}`}
+                            className={chipCls}
+                            disabled={deletingComment}
+                            style={{ background: "#923542", color: "white" }}
+                            onClick={() => void handleDeleteComment(cmt)}
+                          >
+                            {deletingComment ? "Deleting…" : "Delete for everyone"}
+                          </button>
+                        </div>
+                      )}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                          {cmt.badge_id && (
+                            <img
+                              src={`/badges/${cmt.badge_id}.png`}
+                              alt=""
+                              onError={(e) => { e.currentTarget.style.display = "none"; }}
+                              style={{ width: 15, height: 15, objectFit: "contain" }}
+                            />
+                          )}
+                          <strong style={{ fontSize: 12.5, color: cmt.role_color || "#FFFFFF" }}>{cmt.author}</strong>
+                          <span style={{ fontSize: 9.5, padding: "1px 6px", borderRadius: 999, backgroundColor: "rgba(255,255,255,0.1)", color: "#DCEBFF" }}>
+                            {cmt.role_label}
+                          </span>
+                          <span style={{ fontSize: 10, color: "rgba(255,255,255,0.45)" }}>{cmt.created_at}</span>
+                        </div>
+                        {canDeleteComment(cmt) && confirmDeleteComment !== cmt.id && (
+                          <button
+                            type="button"
+                            data-testid={`comment-delete-${cmt.id}`}
+                            className={chipCls}
+                            disabled={deletingComment}
+                            title={isVerifiedAdmin && !isOwnAuthor(cmt.author_uid, cmt.author) ? "Delete comment as Admin" : "Delete your comment"}
+                            style={{ height: 22, padding: "0 9px", fontSize: 10.5, color: "#ffb3b5" }}
+                            onClick={() => {
+                              setCommentDeleteError("");
+                              setConfirmDeleteComment(cmt.id);
+                            }}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 12.5, color: "#EDF2F8", lineHeight: 1.45 }}>{cmt.body}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {commentDeleteError && !confirmDeleteComment && (
+                <div style={{ fontSize: 11.5, color: "#FCA5A5", fontWeight: 600 }}>{commentDeleteError}</div>
+              )}
+
+              <form onSubmit={(e) => void handleAddComment(e)} style={{ display: "flex", gap: 8 }}>
+                <input
+                  type="text"
+                  data-testid="community-comment-input"
+                  value={commentInput}
+                  onChange={(e) => setCommentInput(e.target.value)}
+                  maxLength={400}
+                  placeholder={effectiveIdentity ? "Write a comment..." : "Claim a handle to comment..."}
+                  style={{
+                    flex: 1,
+                    height: 32,
+                    padding: "0 12px",
+                    borderRadius: 999,
+                    border: "1px solid rgba(255,255,255,0.2)",
+                    backgroundColor: "rgba(0,0,0,0.45)",
+                    color: "#FFFFFF",
+                    fontSize: 12,
+                  }}
+                />
+                <button
+                  type="submit"
+                  data-testid="community-comment-send"
+                  disabled={postingComment}
+                  className={activeChipCls}
+                  style={{ height: 32, padding: "0 14px", fontSize: 11.5 }}
+                >
+                  {postingComment ? "Posting…" : "Post"}
+                </button>
+              </form>
             </div>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
@@ -2472,7 +2787,7 @@ export function CommunityPage({
                   My Profile, Badges &amp; Identity Vault
                 </div>
                 <div style={{ fontSize: 12, color: "rgba(203,213,225,0.7)", marginTop: 2 }}>
-                  Inspect your owned emblems, equip your active badge live on Cloudflare D1, and view your ECDSA P-256 vault.
+                  Change your portrait or choose a badge for your posts and chat.
                 </div>
               </div>
               <button type="button" onClick={() => setVaultOpen(false)} className={chipCls} style={{ height: 30, padding: "0 14px" }}>
@@ -2522,36 +2837,11 @@ export function CommunityPage({
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                      {id.pfp_url ? (
-                        <img
-                          src={id.pfp_url}
-                          alt={id.handle}
-                          style={{
-                            width: 56,
-                            height: 56,
-                            borderRadius: "50%",
-                            objectFit: "cover",
-                            border: `2px solid ${id.role_color || "#60A5FA"}`,
-                          }}
-                        />
-                      ) : (
-                        <div
-                          style={{
-                            width: 56,
-                            height: 56,
-                            borderRadius: "50%",
-                            background: "rgba(56,189,248,0.16)",
-                            border: `2px solid ${id.role_color || "#60A5FA"}`,
-                            display: "grid",
-                            placeItems: "center",
-                            fontSize: 22,
-                            fontWeight: 800,
-                            color: id.role_color || "#FFFFFF",
-                          }}
-                        >
-                          {id.handle.slice(0, 1).toUpperCase()}
-                        </div>
-                      )}
+                      <ProfilePicture user={id} large key={id.uid} updated={updated=>{
+                        setInstantIdentity(updated);
+                        setFeed(prev=>prev?{...prev,identity:updated,members:prev.members.map(m=>m.uid===updated.uid?{...m,pfp_url:updated.pfp_url}:m)}:prev);
+                        onIdentityChanged?.(updated)
+                      }}/>
                       <div>
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <span style={{ fontSize: 18, fontWeight: 800, color: id.role_color || "#6EE7B7" }}>

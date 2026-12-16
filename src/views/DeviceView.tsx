@@ -110,9 +110,13 @@ export function DeviceView({ slot, presets, variant = "v027" }: DeviceViewProps)
 
   async function handleCalibrate(action: string) {
     playCue("button");
-    const rep = await backend.runHardwareCalibration(slot.slot_index, action);
-    setMetrics(rep);
-    setStatusNote(`Calibration updated: ${rep.calibration.last_action}`);
+    try {
+      const rep = await backend.runHardwareCalibration(slot.slot_index, action);
+      setMetrics(rep);
+      setStatusNote(rep.calibration.last_action);
+    } catch (e) {
+      setStatusNote(String(e));
+    }
   }
 
   async function handleReadX10Krly() {

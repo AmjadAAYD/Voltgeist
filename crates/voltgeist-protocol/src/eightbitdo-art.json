@@ -1,0 +1,119 @@
+{
+  "eightbitdo_ultimate_2_wireless": [
+    {
+      "id": "native",
+      "label": "Black",
+      "swatch_hex": "#22242a",
+      "front_image": "/controllers/eightbitdo_ultimate_2_wireless/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_2_wireless/rear-full.webp"
+    },
+    {
+      "id": "green",
+      "label": "Green",
+      "swatch_hex": "#c4e964",
+      "front_image": "/controllers/eightbitdo_ultimate_2_wireless/finishes/green/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_2_wireless/finishes/green/rear-full.webp"
+    },
+    {
+      "id": "evernight",
+      "label": "Evernight",
+      "swatch_hex": "#b3a2ce",
+      "front_image": "/controllers/eightbitdo_ultimate_2_wireless/finishes/evernight/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_2_wireless/finishes/evernight/rear-full.webp"
+    }
+  ],
+  "eightbitdo_ultimate_2c": [
+    {
+      "id": "native",
+      "label": "Black Myth Wukong",
+      "swatch_hex": "#413a40",
+      "front_image": "/controllers/eightbitdo_ultimate_2c/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_2c/rear-full.webp"
+    }
+  ],
+  "eightbitdo_ultimate_bt": [
+    {
+      "id": "native",
+      "label": "Black",
+      "swatch_hex": "#27272a",
+      "front_image": "/controllers/eightbitdo_ultimate_bt/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_bt/rear-full.webp"
+    }
+  ],
+  "eightbitdo_ultimate_24g": [
+    {
+      "id": "native",
+      "label": "Black",
+      "swatch_hex": "#27272a",
+      "front_image": "/controllers/eightbitdo_ultimate_24g/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_24g/rear-full.webp"
+    }
+  ],
+  "eightbitdo_pro_2": [
+    {
+      "id": "native",
+      "label": "Black",
+      "swatch_hex": "#383737",
+      "front_image": "/controllers/eightbitdo_pro_2/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/rear-full.webp"
+    },
+    {
+      "id": "gray",
+      "label": "Gray",
+      "swatch_hex": "#bdbdce",
+      "front_image": "/controllers/eightbitdo_pro_2/finishes/gray/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/finishes/gray/rear-full.webp"
+    },
+    {
+      "id": "g_classic",
+      "label": "G Classic",
+      "swatch_hex": "#eee8db",
+      "front_image": "/controllers/eightbitdo_pro_2/finishes/g_classic/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/finishes/g_classic/rear-full.webp"
+    },
+    {
+      "id": "transparent_blue",
+      "label": "Transparent Blue",
+      "swatch_hex": "#354fc6",
+      "front_image": "/controllers/eightbitdo_pro_2/finishes/transparent_blue/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/finishes/transparent_blue/rear-full.webp"
+    },
+    {
+      "id": "jade_green",
+      "label": "Jade Green",
+      "swatch_hex": "#458c46",
+      "front_image": "/controllers/eightbitdo_pro_2/finishes/jade_green/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/finishes/jade_green/rear-full.webp"
+    },
+    {
+      "id": "translucent_purple",
+      "label": "Translucent Purple",
+      "swatch_hex": "#66299a",
+      "front_image": "/controllers/eightbitdo_pro_2/finishes/translucent_purple/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_pro_2/finishes/translucent_purple/rear-full.webp"
+    }
+  ],
+  "eightbitdo_ultimate_3mode": [
+    {
+      "id": "native",
+      "label": "Black",
+      "swatch_hex": "#23252a",
+      "front_image": "/controllers/eightbitdo_ultimate_3mode/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_3mode/rear-full.webp"
+    },
+    {
+      "id": "white",
+      "label": "White",
+      "swatch_hex": "#f1f3f5",
+      "front_image": "/controllers/eightbitdo_ultimate_3mode/finishes/white/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_3mode/finishes/white/rear-full.webp"
+    },
+    {
+      "id": "jade",
+      "label": "Jade",
+      "swatch_hex": "#5c763b",
+      "front_image": "/controllers/eightbitdo_ultimate_3mode/finishes/jade/front-full.webp",
+      "rear_image": "/controllers/eightbitdo_ultimate_3mode/finishes/jade/rear-full.webp"
+    }
+  ]
+}

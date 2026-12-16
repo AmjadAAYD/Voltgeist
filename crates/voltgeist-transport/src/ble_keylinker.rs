@@ -996,7 +996,8 @@ mod win_ble {
                 }
             }
 
-            // Always return the controller to Normal Mode (0x1E) so live input streaming stops cleanly
+            // Always return the controller to Normal Mode (0x1E) and drain its 0x19 reply so
+            // subsequent 0x37 RGB frames never consume a stale notification.
             sess.serial_ctr = sess.serial_ctr.wrapping_add(1);
             let serial_norm = sess.serial_ctr;
             let nonce_norm = next_nonce(&mut sess.nonce_seed);
@@ -1007,12 +1008,35 @@ mod win_ble {
                 Some(8),
                 nonce_norm,
             ) {
-                let _ = tokio::time::timeout(
+                let norm_ok = tokio::time::timeout(
                     Duration::from_secs(2),
                     sess.peripheral
                         .write(&sess.write_char, &normal_pkt, sess.write_type),
                 )
-                .await;
+                .await
+                .ok()
+                .and_then(|r| r.ok())
+                .is_some();
+                if norm_ok {
+                    let norm_deadline = Instant::now() + Duration::from_millis(600);
+                    while Instant::now() < norm_deadline {
+                        let rem = norm_deadline.saturating_duration_since(Instant::now());
+                        match tokio::time::timeout(rem, sess.stream.next()).await {
+                            Ok(Some(ev)) if ev.uuid == sess.notify_uuid && ev.value.len() >= 5 => {
+                                if let Ok(parsed) = Packet::parse(&ev.value, true) {
+                                    if parsed.crc_valid()
+                                        && parsed.opcode == Op::Response as u8
+                                        && parsed.serial == serial_norm
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            Ok(Some(_)) => continue,
+                            _ => break,
+                        }
+                    }
+                }
             }
         }
 
@@ -1387,7 +1411,12 @@ mod win_ble {
             let started = Instant::now();
             let mut last_activity = Instant::now();
             let mut consecutive_errors = 0u32;
-            let min_step_ms = (1000u64 / u64::from(cfg.write_cap_hz.clamp(1, 15))).max(65);
+            // write_cap_hz == 0 means Unlimited (~16.6 Hz / 60 ms cadence matching x20ctl).
+            let min_step_ms = if cfg.write_cap_hz == 0 {
+                60u64
+            } else {
+                (1000u64 / u64::from(cfg.write_cap_hz.clamp(1, 20))).max(60)
+            };
 
             while EFFECT_STREAM_GEN.load(AtomicOrdering::SeqCst) == gen {
                 if EFFECT_STREAM_PAUSED.load(Ordering::SeqCst) {
@@ -1467,14 +1496,19 @@ mod win_ble {
                 };
 
                 if write_ok {
+                    crate::rgb_effects::record_preview(frame);
                     consecutive_errors = 0;
                     tokio::time::sleep(Duration::from_millis(min_step_ms)).await;
                 } else {
-                    consecutive_errors += 1;
-                    if consecutive_errors >= 6 {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(750)).await;
+                    consecutive_errors = consecutive_errors.saturating_add(1);
+                    // Never silently kill an active RGB effect on transient BLE sleep/hiccups;
+                    // back off cleanly up to 3s and reconnect automatically when the pad responds.
+                    let backoff_ms = match consecutive_errors {
+                        1..=2 => 600,
+                        3..=5 => 1400,
+                        _ => 2800,
+                    };
+                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
                 }
             }
         });
@@ -2136,12 +2170,14 @@ mod win_ble {
                 .await
                 {
                     if current_motor.len() >= 3 && current_motor.len() <= 15 {
+                        // Write each channel percentage directly as the hardware ceiling (0..=255)
+                        // instead of double-scaling by master_intensity_pct. Zero all channels only
+                        // when master_intensity_pct == 0. Preserve bytes 5..8 idle timer untouched.
                         let scale = |pct: u8| -> u8 {
-                            let eff = (u32::from(pct.min(100))
-                                * u32::from(payload.master_intensity_pct.min(100))
-                                + 50)
-                                / 100;
-                            ((eff * 255 + 50) / 100) as u8
+                            if payload.master_intensity_pct == 0 {
+                                return 0;
+                            }
+                            ((u32::from(pct.min(100)) * 255 + 50) / 100).min(255) as u8
                         };
                         let mut wanted_motor = current_motor.clone();
                         wanted_motor[1] = scale(payload.left_grip_pct);
@@ -2193,6 +2229,8 @@ mod win_ble {
                 // 6. RGB LIGHTING (X20 Pro verified 24-byte 0xB7 -> two 0x37 chunks -> 0xB7 read-back)
                 if eco_mode {
                     skipped.push("RGB Lighting (Eco Saver)".into());
+                } else if payload.skip_rgb_write {
+                    skipped.push("RGB Lighting (Live Effect Active)".into());
                 } else if let Ok(raw_lighting) = read_record_chunks(
                     &peripheral,
                     &write_char,

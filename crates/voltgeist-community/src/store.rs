@@ -89,6 +89,8 @@ pub struct CommunityItem {
 pub struct PublicChatMessage {
     pub id: String,
     pub channel_id: String,
+    #[serde(default)]
+    pub author_uid: Option<String>,
     pub author: String,
     pub role_label: String,
     pub role_color: String,
@@ -100,6 +102,20 @@ pub struct PublicChatMessage {
     pub reply_to_author: Option<String>,
     pub reply_to_snippet: Option<String>,
     pub reactions: BTreeMap<String, u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommunityItemComment {
+    pub id: String,
+    pub item_id: String,
+    #[serde(default)]
+    pub author_uid: Option<String>,
+    pub author: String,
+    pub role_label: String,
+    pub role_color: String,
+    pub badge_id: String,
+    pub body: String,
+    pub created_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -240,6 +256,7 @@ fn now_unix_string() -> String {
 
 /// Reads the user's real existing Voltgeist V0.027 / V0.028 ECDSA identity vault from disk if present.
 fn load_existing_voltgeist_identity() -> Option<IdentityVaultProfile> {
+    if cfg!(test) { return None; }
     let mat = load_vault_keypair()?;
     Some(IdentityVaultProfile {
         uid: mat.uid,
@@ -385,7 +402,7 @@ fn parse_worker_catalog_json(base_url: &str, body: &str) -> Option<(Vec<Communit
                 .get("connectionMode")
                 .and_then(|x| x.as_str())
                 .unwrap_or("native")
-                .to_string(),
+                .replace('-', "_"),
             game_tag,
             featured: entry.get("featuredRank").and_then(|x| x.as_i64()).unwrap_or(0) > 0,
             verified_count: entry.get("worksCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
@@ -577,8 +594,110 @@ fn parse_worker_requests_json(body: &str) -> Option<Vec<CommunityRequestItem>> {
     Some(out)
 }
 
+fn workshop_method(action: &str) -> &'static str {
+    match action {
+        "lounge:delete" | "item:comment:delete" => "DELETE",
+        "lounge:react" => "PATCH",
+        _ => "POST",
+    }
+}
+
+fn parse_worker_comments_json(item_id: &str, body: &str) -> Option<Vec<CommunityItemComment>> {
+    let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    let arr = v.get("comments")?.as_array()?;
+    let mut out = Vec::with_capacity(arr.len());
+    for c in arr {
+        let id = c.get("id").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+        let text = c.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let creator = c.get("creator");
+        let author_uid = creator
+            .and_then(|u| u.get("uid"))
+            .or_else(|| c.get("uid"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let author = creator
+            .and_then(|u| u.get("handle"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("Member")
+            .to_string();
+        let role_label = creator
+            .and_then(|u| u.get("roleTitle"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("Member")
+            .to_string();
+        let role_color = creator
+            .and_then(|u| u.get("roleColor"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("#93C5FD")
+            .to_string();
+        let badge_id = map_worker_badge_key(
+            creator
+                .and_then(|u| u.get("equippedBadge"))
+                .and_then(|x| x.as_str())
+                .unwrap_or(""),
+        );
+        out.push(CommunityItemComment {
+            id,
+            item_id: c
+                .get("itemId")
+                .and_then(|x| x.as_str())
+                .unwrap_or(item_id)
+                .to_string(),
+            author_uid,
+            author,
+            role_label,
+            role_color,
+            badge_id,
+            body: text,
+            created_at: c.get("createdAt").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        });
+    }
+    Some(out)
+}
+
+fn workshop_response(response: WorkerHttpResponse) -> Result<serde_json::Value,String> {
+    if !response.live_network { return Err("Could not reach the Voltgeist Workshop. Your draft is still here.".into()); }
+    let body:serde_json::Value=serde_json::from_str(&response.body).unwrap_or_default();
+    if !(200..300).contains(&response.status_code)||body["success"]!=true {
+        return Err(body["error"]["message"].as_str().map(String::from).unwrap_or_else(||format!("Workshop request failed (HTTP {})",response.status_code)));
+    }
+    Ok(body)
+}
+
+fn submission_payload(kind:CommunityItemKind,title:&str,game:&str,model:&str,mode:&str,mut payload:serde_json::Value)->Result<serde_json::Value,String>{
+    use CommunityItemKind::*;
+    let category=match kind { FullSetups|Profiles=>"setup",Curves=>"curve",ScreenMedia=>"screen",RgbLighting=>"rgb",Vibration=>"vibration",Macros=>"macro",CuratedPacks=>"pack" };
+    let model_id=match model {
+        "dune"=>"dune-8k".into(),
+        "x20_pro"|"x20"|"x05_pro"|"x10"|"x15"|"d10"|"generic_xinput"=>model.replace('_',"-"),
+        _=>return Err("The Workshop does not accept this model yet. Export a local setup from Studio.".into()),
+    };
+    let native = mode=="native" && matches!(model,"x20_pro"|"x20");
+    if !(native&&model=="x20_pro") && matches!(kind,ScreenMedia|RgbLighting|Vibration) {
+        return Err("The Workshop requires an X20 Pro native profile for this category.".into());
+    }
+    let mut data=serde_json::json!({"title":title,"category":category,"modelId":model_id,
+        "gameTags":[game],"connectionMode":if native {"native"}else{"pc-mode"}});
+    let object=payload.as_object_mut().ok_or("Invalid setup data")?;
+    if kind==ScreenMedia {
+        let image=object.remove("mediaBase64").ok_or("Select a PNG or GIF first.")?;
+        data["mediaType"]=object.remove("mediaType").ok_or("Missing media format")?;
+        data["mediaBase64"]=image;
+    }
+    if !(native&&model=="x20_pro") {
+        object.retain(|key,_|matches!(key.as_str(),"curves"|"remaps"|"macros"|"macroSettings"|"turboHz"|"invertY"|"swapSticks"));
+    }
+    data["payload"]=payload;
+    Ok(data)
+}
+
 fn parse_worker_lounge_json(channel_id: &str, body: &str) -> Option<Vec<PublicChatMessage>> {
     let v: serde_json::Value = serde_json::from_str(body).ok()?;
+    if v["channel"].as_str().is_some_and(|actual|actual!=channel_id){return None;}
     let arr = v.get("messages")?.as_array()?;
     let mut out = Vec::with_capacity(arr.len());
     for m in arr {
@@ -588,6 +707,12 @@ fn parse_worker_lounge_json(channel_id: &str, body: &str) -> Option<Vec<PublicCh
             continue;
         }
         let creator = m.get("creator");
+        let author_uid = creator
+            .and_then(|c| c.get("uid"))
+            .or_else(|| m.get("uid"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         let author = creator
             .and_then(|c| c.get("handle"))
             .and_then(|x| x.as_str())
@@ -625,6 +750,7 @@ fn parse_worker_lounge_json(channel_id: &str, body: &str) -> Option<Vec<PublicCh
                 .and_then(|x| x.as_str())
                 .unwrap_or(channel_id)
                 .to_string(),
+            author_uid,
             author,
             role_label,
             role_color,
@@ -702,7 +828,19 @@ impl CommunityStore {
         if let Ok(raw) = fs::read_to_string(&path) {
             if let Ok(persisted) = serde_json::from_str::<PersistedCommunityState>(&raw) {
                 let mut worker = VoltgeistWorkerConfig::default();
-                let chosen_identity = existing_identity.or(persisted.identity);
+                let chosen_identity = match (existing_identity, persisted.identity) {
+                    (Some(mut local), Some(cached)) if local.uid == cached.uid => {
+                        local.badges = cached.badges;
+                        local.equipped_badge = cached.equipped_badge;
+                        local.role_label = cached.role_label;
+                        local.pfp_url = cached.pfp_url;
+                        local.karma = cached.karma;
+                        local.uploads = cached.uploads;
+                        local.installs_received = cached.installs_received;
+                        Some(local)
+                    }
+                    (local, cached) => local.or(cached),
+                };
                 if let Some(ref id) = chosen_identity {
                     worker.account_uid = id.uid.clone();
                 }
@@ -854,7 +992,7 @@ impl CommunityStore {
                 if let Some(ref mut me) = self.identity {
                     for m in &mut members {
                         if (!me.uid.is_empty() && m.uid.eq_ignore_ascii_case(&me.uid))
-                            || (!me.handle.is_empty() && m.handle.eq_ignore_ascii_case(&me.handle))
+                            || (me.uid.is_empty() && !me.handle.is_empty() && m.handle.eq_ignore_ascii_case(&me.handle))
                         {
                             found_self = true;
                             m.online = true;
@@ -945,7 +1083,7 @@ impl CommunityStore {
             if let Some(ref me) = self.identity {
                 for m in &mut self.members {
                     if (!me.uid.is_empty() && m.uid.eq_ignore_ascii_case(&me.uid))
-                        || (!me.handle.is_empty() && m.handle.eq_ignore_ascii_case(&me.handle))
+                        || (me.uid.is_empty() && !me.handle.is_empty() && m.handle.eq_ignore_ascii_case(&me.handle))
                     {
                         m.online = true;
                     }
@@ -1134,6 +1272,8 @@ impl CommunityStore {
         if clean.len() < 3 || clean.len() > 20 {
             return Err("Handle must be between 3 and 20 characters (letters, numbers, _, ., -).".into());
         }
+        if self.worker.offline_mode {return Err("Go online to claim a Workshop handle.".into());}
+        if self.get_local_identity().is_some() {return Err("A profile is already registered on this device.".into());}
         let mat = generate_p256_keypair(clean)?;
         let mut profile = IdentityVaultProfile {
             uid: mat.uid.clone(),
@@ -1150,42 +1290,29 @@ impl CommunityStore {
             vault_layers: mat.vault_paths.clone(),
         };
 
-        // Register immediately on live Cloudflare Worker D1 so every new user appears in Members!
-        if !self.worker.offline_mode {
-            match self.register_keypair_on_worker(&mat) {
-                Ok(resp) => {
-                    if let Some(creator) = resp.get("creator") {
-                        if let Some(role) = creator.get("roleTitle").and_then(|x| x.as_str()) {
-                            profile.role_label = role.to_string();
-                        }
-                        if let Some(col) = creator.get("roleColor").and_then(|x| x.as_str()) {
-                            profile.role_color = col.to_string();
-                        }
-                        if let Some(arr) = creator.get("badges").and_then(|x| x.as_array()) {
-                            profile.badges = arr
-                                .iter()
-                                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                                .collect();
-                        }
-                        profile.equipped_badge = creator
-                            .get("equippedBadge")
-                            .and_then(|x| x.as_str())
-                            .map(|s| s.to_string());
-                    }
-                }
-                Err(err) => {
-                    // Reject duplicate/invalid handles reported by server cleanly instead of silently faking signup
-                    if err.to_ascii_lowercase().contains("taken")
-                        || err.to_ascii_lowercase().contains("reserved")
-                        || err.to_ascii_lowercase().contains("blocked")
-                        || err.to_ascii_lowercase().contains("handle")
-                    {
-                        return Err(err);
-                    }
-                }
-            }
+        let resp=self.register_keypair_on_worker(&mat)?;
+        profile.vault_layers = crate::crypto::persist_vault_keypair(&mat.uid, clean, &mat.public_key_b64, &mat.private_key_pkcs8_b64);
+        if profile.vault_layers.is_empty() {
+            return Err("Handle registered, but the local vault could not be written. Check your storage permissions.".into());
         }
-
+        if let Some(creator) = resp.get("creator") {
+            if let Some(role) = creator.get("roleTitle").and_then(|x| x.as_str()) {
+                profile.role_label = role.to_string();
+            }
+            if let Some(col) = creator.get("roleColor").and_then(|x| x.as_str()) {
+                profile.role_color = col.to_string();
+            }
+            if let Some(arr) = creator.get("badges").and_then(|x| x.as_array()) {
+                profile.badges = arr
+                    .iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect();
+            }
+            profile.equipped_badge = creator
+                .get("equippedBadge")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+        }
         self.worker.account_uid = profile.uid.clone();
         self.identity = Some(profile.clone());
         let _ = self.sync_from_cloudflare(true);
@@ -1193,7 +1320,38 @@ impl CommunityStore {
         Ok(self.identity.clone().unwrap_or(profile))
     }
 
+    pub fn update_picture(&mut self, uid: &str, png: &[u8]) -> Result<IdentityVaultProfile, String> {
+        use base64::{engine::general_purpose::STANDARD,Engine};
+        if self.identity.as_ref().map(|id| id.uid.as_str()) != Some(uid) {
+            return Err("Reopen your Workshop profile before changing its picture.".into());
+        }
+        if self.worker.offline_mode || self.worker.base_url.trim_end_matches('/') != DEFAULT_WORKER_URL {
+            return Err("Connect to the Voltgeist Workshop to sync this picture.".into());
+        }
+        if png.len() > 32768 || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err("Choose a PNG up to 32 KiB.".into());
+        }
+        let check=crate::validate_avatar_bytes(png);
+        if !check.ok || (check.width,check.height)!=(64,64) {return Err("Expected a 64 by 64 PNG.".into());}
+        let body=serde_json::json!({"pfpBase64":STANDARD.encode(png),"pfpDeclaredType":"image/png"});
+        let response=self.post_workshop("/api/community/profile/update","profile:update",&body)?;
+        let creator=&response["creator"];
+        if creator["uid"].as_str()!=Some(uid) || creator["pfpUrl"].as_str().is_none(){
+            return Err("The Workshop did not confirm the new picture.".into());
+        }
+        let url=format!("{}/api/community/asset/{}?pfp=1&v={}",DEFAULT_WORKER_URL.trim_end_matches('/'),uid,now_unix_ms());
+        let profile=self.identity.as_mut().ok_or("Profile unavailable")?;
+        profile.pfp_url=Some(url.clone());
+        let result=profile.clone();
+        for member in &mut self.members {
+            if member.uid==uid {member.pfp_url=Some(url.clone());}
+        }
+        self.save().map_err(|e|format!("Picture uploaded, local profile save failed: {e}"))?;
+        Ok(result)
+    }
+
     pub fn equip_badge(&mut self, badge_id: Option<&str>) -> Result<IdentityVaultProfile, String> {
+        if self.worker.offline_mode {return Err("Go online to equip a badge.".into());}
         let target = badge_id
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -1214,7 +1372,7 @@ impl CommunityStore {
 
         if let Some(ref want) = target {
             if let Some(ref me) = self.identity {
-                if !me.badges.is_empty() && !me.badges.iter().any(|b| b == want) {
+                if !me.badges.iter().any(|b| b == want) {
                     return Err(format!("You have not unlocked badge '{want}' yet."));
                 }
             }
@@ -1243,16 +1401,7 @@ impl CommunityStore {
                 &sig,
             );
             let resp = execute_worker_request(&env, body.as_bytes());
-            if !resp.live_network {
-                return Err("Could not reach Voltgeist Workshop server to equip badge.".into());
-            }
-            if !(200..300).contains(&resp.status_code) {
-                let msg = serde_json::from_str::<serde_json::Value>(&resp.body)
-                    .ok()
-                    .and_then(|v| v.get("error")?.get("message")?.as_str().map(|s| s.to_string()))
-                    .unwrap_or_else(|| format!("Badge equip failed (HTTP {})", resp.status_code));
-                return Err(msg);
-            }
+            workshop_response(resp)?;
         }
 
         let mapped_key = target
@@ -1273,6 +1422,53 @@ impl CommunityStore {
         self.identity
             .clone()
             .ok_or_else(|| "Identity unavailable".into())
+    }
+
+    fn post_workshop(&self, path: &str, action: &str, body: &serde_json::Value) -> Result<serde_json::Value,String> {
+        let key = load_vault_keypair().ok_or("Claim your Workshop handle before posting.")?;
+        if self.identity.as_ref().map(|me| &me.uid) != Some(&key.uid) {
+            return Err("The current profile does not match the local identity. Reopen your profile.".into());
+        }
+        let raw = body.to_string();
+        let ts = now_unix_ms();
+        let sig = sign_worker_payload(&key.private_key_pkcs8_b64, &key.uid, ts, action, &raw)?;
+        let method = workshop_method(action);
+        let req = build_ecdsa_worker_request(&self.worker, method, path, &key.uid, ts, &sig);
+        workshop_response(execute_worker_request(&req, raw.as_bytes()))
+    }
+
+    pub fn submit_wallpaper(&self, game: &str, image: String) -> Result<String, String> {
+        let title = game.trim();
+        if self.worker.offline_mode || self.identity.is_none() {
+            return Err("Connect to Workshop and claim a handle before submitting.".into());
+        }
+        if title.is_empty() || title.encode_utf16().count()>100 || title.chars().any(char::is_control) {
+            return Err("Select a game with a valid title.".into());
+        }
+        if image.len()>2_100_000 || !image.starts_with("UklGR") {
+            return Err("Select a landscape image under 1.5 MiB after compression.".into());
+        }
+        self.publish(serde_json::json!({
+            "category":"wallpaper","modelId":"dashboard","connectionMode":"desktop",
+            "mediaType":"image","mediaBase64":image,"gameTags":[title],
+            "title":format!("Wallpaper · {title}"),"description":format!("Dashboard artwork for {title}")
+        }))
+    }
+
+    fn publish(&self, mut submission: serde_json::Value) -> Result<String,String> {
+        let req = build_worker_request(&self.worker, "GET", "/api/community/challenge?action=submit", b"");
+        let challenge = workshop_response(execute_worker_request(&req, b""))?;
+        let token = challenge["challenge"]["token"].as_str().ok_or("Missing submission challenge")?;
+        let difficulty = challenge["challenge"]["difficulty"].as_u64().ok_or("Missing challenge difficulty")?;
+        let nonce = solve_pow_challenge(token, difficulty as usize).ok_or("Submission challenge timed out")?;
+        submission["pow"] = serde_json::json!({"token": token,"nonce": nonce});
+        let result = self.post_workshop("/api/community/submit", "item:submit", &submission)?;
+        match result["item"]["status"].as_str() {
+            Some("approved") => Ok("Published to the Voltgeist Workshop.".into()),
+            Some("pending") => Ok("Submitted to the Workshop for moderator review.".into()),
+            Some(status) => Ok(format!("Workshop submission status: {status}.")),
+            None => Err("Workshop did not confirm the submission status. Check your profile before retrying.".into()),
+        }
     }
 
     pub fn upload_item(
@@ -1348,6 +1544,13 @@ impl CommunityStore {
             .filter(|m| m == "native" || m == "pc_mode")
             .unwrap_or_else(|| "native".into());
 
+        if !self.worker.offline_mode {
+            let payload = serde_json::from_str(payload_json).unwrap_or_default();
+            let outcome = submission_payload(kind,clean_title,game_tag,&resolved_model,&resolved_mode,payload)
+                .and_then(|data|self.publish(data));
+            if outcome.is_ok() { self.last_live_sync = None; }
+            return CommunityActionResult { ok: outcome.is_ok(), message: outcome.unwrap_or_else(|err|err), item: None };
+        }
         let id = format!("local-{}", now_unix_string());
         let item = CommunityItem {
             id: id.clone(),
@@ -1380,7 +1583,7 @@ impl CommunityStore {
         let _ = self.save();
         CommunityActionResult {
             ok: true,
-            message: format!("Saved '{}' to {} hub", item.title, item.kind),
+            message: format!("Saved '{}' locally. Go online to publish it.", item.title),
             item: Some(self.decorate_for(account_id, &item)),
         }
     }
@@ -1407,6 +1610,13 @@ impl CommunityStore {
                 item: None,
             };
         };
+        if !self.worker.offline_mode && !item_id.starts_with("local-") {
+            let path=format!("/api/community/items/{item_id}/vote");
+            if let Err(message)=self.post_workshop(&path,"item:vote",&serde_json::json!({"vote":1})){
+                return CommunityActionResult{ok:false,message,item:None};
+            }
+            self.last_live_sync=None;
+        }
         self.items[pos].votes = self.items[pos].votes.saturating_add(1);
         let author_name = self.items[pos].author.clone();
         if let Some(m) = self
@@ -1518,41 +1728,21 @@ impl CommunityStore {
             channel_id.trim().to_string()
         };
 
-        // Post live to Cloudflare Worker Lounge when online & ECDSA signing key is present
         if !self.worker.offline_mode {
-            if let Some(mat) = load_vault_keypair() {
-                if !mat.private_key_pkcs8_b64.is_empty() {
-                    let uid = self
-                        .identity
-                        .as_ref()
-                        .map(|i| i.uid.clone())
-                        .filter(|u| !u.is_empty())
-                        .unwrap_or_else(|| mat.uid.clone());
-                    let payload = serde_json::json!({
-                        "channel": target_channel,
-                        "body": trimmed,
-                    })
-                    .to_string();
-                    let ts_ms = now_unix_ms();
-                    if let Ok(sig) = sign_worker_payload(
-                        &mat.private_key_pkcs8_b64,
-                        &uid,
-                        ts_ms,
-                        "lounge:post",
-                        &payload,
-                    ) {
-                        let env = build_ecdsa_worker_request(
-                            &self.worker,
-                            "POST",
-                            "/api/community/lounge",
-                            &uid,
-                            ts_ms,
-                            &sig,
-                        );
-                        let _ = execute_worker_request(&env, payload.as_bytes());
-                    }
+            if !matches!(target_channel.as_str(),"general"|"gamesir"|"easysmx"|"setups-help"|"screen-art"|"announcements"){
+                return Err("Unknown public channel.".into());
+            }
+            let mut payload = serde_json::json!({"channel":target_channel,"body":trimmed});
+            if let (Some(name),Some(text))=(&reply_to_author,&reply_to_snippet) {
+                if let Some(msg)=self.chat.iter().rev().find(|m|m.channel_id==target_channel && &m.author==name && m.body.starts_with(text)){
+                    payload["replyToId"]=serde_json::json!(msg.id);
                 }
             }
+            let sent=self.post_workshop("/api/community/lounge","lounge:post",&payload)?;
+            if sent["message"]["channel"].as_str().is_some_and(|channel|channel!=target_channel){
+                return Err("Workshop reported a different channel. Check your post before retrying.".into());
+            }
+            return Ok(self.fetch_channel_chat_live(&target_channel));
         }
 
         let equipped_icon = self
@@ -1565,6 +1755,7 @@ impl CommunityStore {
         let msg = PublicChatMessage {
             id: format!("msg-{}", now_unix_string()),
             channel_id: target_channel.clone(),
+            author_uid: self.identity.as_ref().map(|i| i.uid.clone()),
             author: clean_author.into(),
             role_label: self
                 .identity
@@ -1595,11 +1786,100 @@ impl CommunityStore {
         Ok(self.list_channel_chat(channel_id))
     }
 
+    // This controls discovery only. Cloudflare Access and the Worker authorize every admin request.
+    pub fn admin_visible(&self) -> bool {
+        if self.worker.offline_mode || self.worker.base_url.trim_end_matches('/') != DEFAULT_WORKER_URL {return false}
+        let Some(key) = load_vault_keypair() else {return false};
+        if self.identity.as_ref().map(|p| &p.uid) != Some(&key.uid) || !crate::crypto::vault_matches_key(&key) {return false}
+        let req=build_worker_request(&self.worker,"GET","/api/community/members",b"");
+        let response=execute_worker_request(&req,b"");
+        if !response.live_network || response.status_code != 200 {return false}
+        parse_worker_members_json(DEFAULT_WORKER_URL,&response.body).is_some_and(|(members,_)| {
+            members.iter().any(|m| m.uid==key.uid && m.handle.eq_ignore_ascii_case(&key.handle)
+              && matches!(m.role_label.trim().to_ascii_lowercase().as_str(),"verified owner"|"owner"|"admin"|"verified admin"|"administrator"))
+        })
+    }
+
+    pub fn delete_message(&mut self, id: &str) -> Result<(), String> {
+        if self.worker.offline_mode {
+            return Err("Go online to delete a message.".into());
+        }
+        let clean = id.trim();
+        if clean.is_empty() {
+            return Err("Message ID is required.".into());
+        }
+        self.post_workshop("/api/community/lounge", "lounge:delete", &serde_json::json!({"messageId":clean}))?;
+        self.chat.retain(|m| m.id != clean);
+        let _ = self.save();
+        Ok(())
+    }
+
+    pub fn list_item_comments(&self, item_id: &str) -> Result<Vec<CommunityItemComment>, String> {
+        let clean = item_id.trim();
+        if clean.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.worker.offline_mode {
+            return Ok(Vec::new());
+        }
+        let path = format!("/api/community/comments?itemId={clean}");
+        let req = build_worker_request(&self.worker, "GET", &path, b"");
+        let resp = execute_worker_request(&req, b"");
+        if !resp.live_network || !(200..300).contains(&resp.status_code) {
+            return Err(format!("Could not load comments (HTTP {})", resp.status_code));
+        }
+        Ok(parse_worker_comments_json(clean, &resp.body).unwrap_or_default())
+    }
+
+    pub fn add_item_comment(&self, item_id: &str, body: &str) -> Result<Vec<CommunityItemComment>, String> {
+        let clean_item = item_id.trim();
+        let trimmed = body.trim();
+        if clean_item.is_empty() {
+            return Err("Item ID is required.".into());
+        }
+        if trimmed.chars().count() < 2 {
+            return Err("Comment must be at least 2 characters.".into());
+        }
+        if trimmed.chars().count() > 400 {
+            return Err("Comment must be 400 characters or fewer.".into());
+        }
+        if self.worker.offline_mode {
+            return Err("Go online to post a comment.".into());
+        }
+        self.post_workshop(
+            "/api/community/comments",
+            "item:comment",
+            &serde_json::json!({ "itemId": clean_item, "body": trimmed }),
+        )?;
+        self.list_item_comments(clean_item)
+    }
+
+    pub fn delete_item_comment(&self, comment_id: &str) -> Result<(), String> {
+        if self.worker.offline_mode {
+            return Err("Go online to delete a comment.".into());
+        }
+        let clean = comment_id.trim();
+        if clean.is_empty() {
+            return Err("Comment ID is required.".into());
+        }
+        self.post_workshop(
+            "/api/community/comments",
+            "item:comment:delete",
+            &serde_json::json!({ "commentId": clean }),
+        )?;
+        Ok(())
+    }
+
     pub fn react_to_message(
         &mut self,
         message_id: &str,
         emoji: &str,
     ) -> Result<PublicChatMessage, String> {
+        if !self.worker.offline_mode {
+            let channel=self.chat.iter().find(|m|m.id==message_id).ok_or("Message no longer available")?.channel_id.clone();
+            self.post_workshop("/api/community/lounge","lounge:react",&serde_json::json!({"messageId":message_id,"emoji":emoji}))?;
+            return self.fetch_channel_chat_live(&channel).into_iter().find(|m|m.id==message_id).ok_or_else(||"Reaction sent. Refresh the channel.".into());
+        }
         let Some(msg) = self.chat.iter_mut().find(|m| m.id == message_id) else {
             return Err(format!("Message '{message_id}' not found"));
         };
@@ -1647,5 +1927,77 @@ impl CommunityStore {
         body: &str,
     ) -> Result<Vec<PublicChatMessage>, String> {
         self.send_channel_message("general", author, body, None, None)
+    }
+}
+
+#[cfg(test)]
+mod workshop_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn server_rejection_is_not_a_local_success() {
+        for status_code in [200,403,429] {
+            let result=workshop_response(WorkerHttpResponse{live_network:true,status_code,
+                body:json!({"success":false,"error":{"message":"Wait before posting"}}).to_string(),summary:String::new()});
+            assert_eq!(result.unwrap_err(),"Wait before posting");
+        }
+    }
+    #[test]
+    fn publication_matches_worker_contract(){
+        let setup=submission_payload(CommunityItemKind::FullSetups,"A setup","Test","x20_pro","native",json!({"rgb_mode":"Solid"})).unwrap();
+        assert_eq!(setup["modelId"],"x20-pro");
+        assert_eq!(setup["category"],"setup");
+        assert_eq!(setup["payload"]["rgb_mode"],"Solid");
+        let pc=submission_payload(CommunityItemKind::Curves,"A curve","Test","dune","pc_mode",json!({"curves":{},"rgb_mode":"Solid"})).unwrap();
+        assert_eq!(pc["modelId"],"dune-8k");
+        assert_eq!(pc["connectionMode"],"pc-mode");
+        assert!(pc["payload"].get("rgb_mode").is_none());
+        assert!(submission_payload(CommunityItemKind::ScreenMedia,"A","B","x20_pro","native",json!({})).is_err());
+    }
+    #[test]
+    fn other_channels_cannot_replace_current_chat(){
+        assert!(parse_worker_lounge_json("gamesir",r#"{"channel":"general","messages":[]}"#).is_none());
+        assert!(parse_worker_lounge_json("easysmx",r#"{"channel":"easysmx","messages":[]}"#).is_some());
+    }
+    #[test]
+    fn test_transport_refuses_all_writes() {
+        let mut config = VoltgeistWorkerConfig::default();
+        config.offline_mode = false;
+        config.base_url = "http://127.0.0.1:1".into();
+        for method in ["DELETE","PATCH","POST","PUT"] {
+            let req = build_worker_request(&config,method,"/api/community/lounge", b"{}");
+            let response = execute_worker_request(&req,b"{}");
+            assert!(!response.live_network);
+            assert!(response.summary.starts_with("Offline"));
+        }
+    }
+    #[test]
+    fn cached_roles_do_not_authorize_admin() {
+        let mut store=CommunityStore::in_memory();
+        store.worker.offline_mode=false;
+        assert!(!store.admin_visible());
+        let mut key=crate::crypto::generate_p256_keypair("Example").unwrap();
+        assert!(crate::crypto::vault_matches_key(&key));
+        key.uid="someone-else".into();
+        assert!(!crate::crypto::vault_matches_key(&key));
+    }
+    #[test]
+    fn deletion_requires_signed_confirmation() {
+        assert_eq!(workshop_method("lounge:delete"), "DELETE");
+        assert_eq!(workshop_method("item:comment:delete"), "DELETE");
+        let mut store=CommunityStore::in_memory();
+        let msg=store.send_public_chat("Alice","local sample").unwrap().pop().unwrap();
+        assert!(store.delete_message(&msg.id).is_err());
+        assert!(store.delete_item_comment("CMT-1").is_err());
+        store.worker.offline_mode=false;
+        assert!(store.delete_message(&msg.id).is_err());
+        assert!(store.delete_item_comment("CMT-1").is_err());
+        assert_eq!(store.list_chat().len(),1);
+    }
+    #[test]
+    fn offline_registration_does_not_create_a_phantom_profile(){
+        let mut store=CommunityStore::in_memory();
+        assert!(store.claim_identity("Guest").is_err());
+        assert!(store.identity.is_none());
     }
 }

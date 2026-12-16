@@ -17,7 +17,7 @@ interface Pt {
 }
 
 interface ControllerGeometrySpec {
-  aspect: "3 / 2" | "4 / 3";
+  aspect: string;
   ls: Pt;
   rs: Pt;
   stickRadius: number;
@@ -37,7 +37,17 @@ interface ControllerGeometrySpec {
   accentHex: string;
 }
 
-const GEOMETRY_BY_MODEL: Record<ControllerModelId, ControllerGeometrySpec> = {
+import {drawPhotoControls} from "../lib/drawPhotoControls";
+import {eightbitdoGeometry} from "../lib/eightbitdoModels";
+const GEOMETRY_BY_MODEL: Partial<Record<ControllerModelId, ControllerGeometrySpec>> = {
+  ...eightbitdoGeometry,
+  x01: {
+    aspect:"1 / 1", stickRadius:.064,faceRadius:.032,dpadRadius:.073,
+    lbX:23,rbX:77,shoulderTopPct:23,accentHex:"#e9b557",
+    ls:{x:113/512,y:202/512},rs:{x:332/512,y:266/512},dpad:{x:179/512,y:268/512},
+    a:{x:399/512,y:239/512},b:{x:431/512,y:207/512},x:{x:367/512,y:207/512},y:{x:399/512,y:176/512},
+    view:{x:219/512,y:202/512},menu:{x:293/512,y:202/512},home:{x:.5,y:225/512}
+  },
   x20: {
     aspect: "3 / 2",
     ls: { x: 0.26, y: 0.30 },
@@ -760,6 +770,7 @@ export function Controller3DMini({
   compact = false,
   className = "",
 }: Controller3DMiniProps) {
+  const bodyRef = useRef<HTMLImageElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastDrawSigRef = useRef<string>("");
   const [resizeTick, setResizeTick] = useState(0);
@@ -775,7 +786,7 @@ export function Controller3DMini({
   }, []);
 
   const geom = useMemo(
-    () => GEOMETRY_BY_MODEL[modelId] ?? GEOMETRY_BY_MODEL.x20,
+    () => GEOMETRY_BY_MODEL[modelId] ?? GEOMETRY_BY_MODEL.x20!,
     [modelId]
   );
 
@@ -784,18 +795,19 @@ export function Controller3DMini({
     [swatchHex, finishLabel, geom.accentHex]
   );
 
-  const fallbackImg = isGameSirModel(modelId)
+  const fallbackImg = modelId==="x01" ? "/controllers/x01/front-full.png" : modelId.startsWith("eightbitdo_") ? "/brands/8bitdo-logo.png" : isGameSirModel(modelId)
     ? "/controllers/gamesir_g7_pro_8k/front-full.webp"
     : modelId === "generic_xinput"
       ? "/controllers/xbox_series_x/front-full.webp"
       : "/controllers/x20/front-full.webp";
 
-  const fallbackRearImg = isGameSirModel(modelId)
+  const fallbackRearImg = modelId==="x01" ? "/controllers/x01/rear-full.png" : modelId.startsWith("eightbitdo_") ? "/brands/8bitdo-logo.png" : isGameSirModel(modelId)
     ? "/controllers/gamesir_g7_pro_8k/rear-full.webp"
     : modelId === "generic_xinput"
       ? "/controllers/xbox_series_x/rear-full.webp"
       : "/controllers/x20/rear-full.webp";
 
+  const photo = modelId==="x01" || modelId.startsWith("eightbitdo_");
   const resolvedSrc = showRear
     ? rearImagePath || imagePath || fallbackRearImg
     : imagePath || fallbackImg;
@@ -888,7 +900,18 @@ export function Controller3DMini({
     ctx.clearRect(0, 0, cssW, cssH);
 
     if (showRear) {
+      if (photo) return;
       draw3DRearPaddles(ctx, cssW, cssH, macroSlots, pressedSet, activeAccent);
+      return;
+    }
+
+    if (photo) {
+      const image = bodyRef.current;
+      if (image && GEOMETRY_BY_MODEL[modelId]) {
+        const buttons = [aPressed, bPressed, xPressed, yPressed, lbPressed, rbPressed, false, false,
+          viewPressed, menuPressed, l3Pressed, r3Pressed, dpUp, dpDown, dpLeft, dpRight, homePressed];
+        drawPhotoControls(ctx, image, geom, [input.lx, -input.ly, input.rx, -input.ry], i => buttons[i]);
+      }
       return;
     }
 
@@ -1010,6 +1033,7 @@ export function Controller3DMini({
     </div>
   );
 
+  if (!GEOMETRY_BY_MODEL[modelId]) return <div className="ctrl3d-stage" aria-label="8BitDo input"><span>8BitDo · {input.pressedButtons.join(" ") || "PC Mode"}</span></div>;
   return (
     <div
       className={`ctrl3d-stage ${compact ? "compact" : ""} ${showRear ? "rear" : ""} ${className}`}
@@ -1035,10 +1059,17 @@ export function Controller3DMini({
         className="ctrl3d-chassis-wrap"
         style={{
           aspectRatio: geom.aspect,
+          ...(photo ? {height:"100%",width:"auto",maxWidth:"100%"} : {}),
           transform: `scale(${compact ? 1.12 : 1.04}) rotateX(${chassisPitchX.toFixed(2)}deg) rotateY(${(showRear ? -chassisRollY : chassisRollY).toFixed(2)}deg)`,
         }}
       >
         <img
+          ref={bodyRef}
+          onLoad={() => {
+            if (!photo) return;
+            lastDrawSigRef.current = "";
+            setResizeTick(t => t + 1);
+          }}
           key={resolvedSrc}
           src={resolvedSrc}
           alt={modelId}
@@ -1046,6 +1077,9 @@ export function Controller3DMini({
           className={`ctrl3d-body-img ${showRear ? "rear" : ""}`}
         />
         <canvas ref={canvasRef} className="ctrl3d-canvas" />
+        {modelId==="x01" && <div style={{position:"absolute",insetInline:0,bottom:0,display:"flex",justifyContent:"center",gap:3}}>
+          {["M","M1","M2","M3","M4"].filter(isPressed).map(k=><span key={k} style={{padding:"2px 5px",borderRadius:5,background:"#e9b557",color:"#161618",fontSize:10,fontWeight:700}}>{k}</span>)}
+        </div>}
       </div>
     </div>
   );

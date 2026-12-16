@@ -1,3 +1,4 @@
+import {useLiveModel} from "../lib/liveModels";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   GripHorizontal,
@@ -148,13 +149,13 @@ export function GameHudOverlayWindow() {
     };
   }, [refreshSnapshot]);
 
-  // Live telemetry & 3D input loop: 0% CPU/GPU while hidden, smooth ~45-50 Hz when visible
+  // Live telemetry & 3D input loop: 0% CPU/GPU while hidden, target 60 Hz when visible
   const enabled = Boolean(snapshot?.config.enabled);
   const mode = snapshot?.config.mode ?? "full";
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    const intervalMs = mode === "battery_only" ? 260 : 22;
+    const intervalMs = mode === "battery_only" ? 260 : 16;
 
     const tick = async () => {
       if (cancelled || inFlightRef.current) return;
@@ -194,7 +195,7 @@ export function GameHudOverlayWindow() {
     null;
 
   // Dual-source input: native Rust XInput first, Web Gamepad API fallback for BT/DInput
-  const webFallback = !input?.connected ? readWebGamepad(slot?.slot_index ?? 1) : null;
+  const webFallback = !isTauriRuntime() && !input?.connected ? readWebGamepad(slot?.slot_index ?? 1) : null;
   const padInput = input?.connected
     ? {
         lx: input.left_stick_x ?? 0,
@@ -305,7 +306,9 @@ export function GameHudOverlayWindow() {
                 ) : (
                   <Usb size={9} />
                 )}
-                {slot ? (connected ? transport.text : activeFinish?.label ?? "Ready") : "Pick in Voltgeist"}
+                {config?.show_stats && connected && slot && slot.polling_hz>0
+                  ? `${slot.polling_hz} Hz · ${+(1000/slot.polling_hz).toFixed(3)} ms`
+                  : slot ? (connected ? transport.text : activeFinish?.label ?? "Ready") : "Pick in Voltgeist"}
               </span>
             </div>
           </div>
@@ -415,6 +418,7 @@ export function GameHudOverlayWindow() {
       {mode !== "battery_only" && (
         <div className="hud-overlay-pad-stage" onMouseDown={handleStartDrag}>
           {slot ? (
+            <HudModel key={slot.slot_index+slot.model_id+slot.finish_id} slot={slot} input={input} tilt={tilt3d}>
             <Controller3DMini
               modelId={slot.model_id}
               imagePath={slot.image_path}
@@ -425,6 +429,7 @@ export function GameHudOverlayWindow() {
               tilt3d={tilt3d}
               compact
             />
+            </HudModel>
           ) : (
             <div className="hud-overlay-empty-pad">
               <Gamepad2 size={22} style={{ color: "#38BDF8" }} />
@@ -438,4 +443,38 @@ export function GameHudOverlayWindow() {
       )}
     </div>
   );
+}
+
+function HudModel({slot,input,children,tilt}:{tilt:boolean;slot:PlayerSlot;input:unknown;children:React.ReactNode}){
+ const ref=useRef<HTMLIFrameElement>(null);
+ const [loaded,setLoaded]=useState(false);
+ const supported=useLiveModel(slot.model_id,slot.finish_id);
+ useEffect(()=>{
+  if(!supported)return;
+  const dest=ref.current?.contentWindow;
+  const channel=typeof BroadcastChannel==="function"?new BroadcastChannel("voltgeist.live.029"):null;
+  const watch=(init=false)=>channel?.postMessage({watch:slot.slot_index,model:slot.model_id,init});
+  function onMessage(e:MessageEvent){
+   if(e.source!==dest||e.origin!==location.origin)return;
+   if(e.data?.vg==="loaded")setLoaded(true);
+   if(e.data?.vg==="ready"){
+    dest?.postMessage({vg:"slot",slot:slot.slot_index,model:slot.model_id,finish:slot.finish_id,connected:slot.connected,off:true,offScreen:true},location.origin);
+    watch(true);
+   }
+  }
+  if(channel)channel.onmessage=e=>{
+   if(e.data?.vg&&e.data.slot===slot.slot_index&&e.data.model===slot.model_id)dest?.postMessage(e.data,location.origin);
+  };
+  const timer=setInterval(()=>watch(),1500);
+  window.addEventListener("message",onMessage);
+  return ()=>{clearInterval(timer);channel?.close();window.removeEventListener("message",onMessage)};
+ },[supported,slot.slot_index,slot.model_id,slot.finish_id]);
+ useEffect(()=>{
+  if(loaded)ref.current?.contentWindow?.postMessage({vg:"input",slot:slot.slot_index,input},location.origin);
+ },[loaded,input,slot.slot_index]);
+ if(!supported)return <>{children}</>;
+ return <div style={{width:"100%",height:"100%",position:"relative"}}>
+  {!loaded&&<span role="status">Loading controller…</span>}
+  <iframe ref={ref} title="Live controller overlay" src="/live/index.html?hud" style={{position:"absolute",inset:0,width:"100%",height:"100%",border:0,opacity:loaded?1:0,transform:tilt?`perspective(950px) rotateX(${-4*(Number((input as any)?.left_stick_y)||0)}deg) rotateY(${5*(Number((input as any)?.left_stick_x)||0)}deg)`:undefined,pointerEvents:"none"}}/>
+ </div>
 }

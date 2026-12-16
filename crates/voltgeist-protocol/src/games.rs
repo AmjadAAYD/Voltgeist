@@ -5,6 +5,8 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+
+
 use crate::catalog800::fuzzy_match_game;
 use crate::models::GameEntry;
 
@@ -329,7 +331,38 @@ pub fn has_game_engine_signature(dir: &Path) -> bool {
     walk_sig(dir, 0)
 }
 
-/// Finds the primary game executable inside a folder (largest .exe > 300 KB ignoring helpers).
+#[cfg(target_os = "linux")]
+fn is_linux_game_binary(path: &Path, meta: &fs::Metadata) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    if meta.len() <= 300_000 {
+        return false;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if matches!(ext.as_str(), "exe" | "x86_64" | "x86" | "appimage") {
+        return true;
+    }
+    if (meta.permissions().mode() & 0o111) == 0 {
+        return false;
+    }
+    if matches!(
+        ext.as_str(),
+        "so" | "dll" | "pak" | "pck" | "zip" | "tar" | "gz" | "png" | "jpg" | "webp" | "mp4" | "ogg" | "wav" | "txt" | "json" | "xml" | "cfg" | "ini"
+    ) {
+        return false;
+    }
+    let mut magic = [0u8; 4];
+    fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut magic))
+        .is_ok()
+        && magic == *b"\x7fELF"
+}
+
+/// Finds the primary game executable inside a folder (largest game binary > 300 KB ignoring helpers).
 pub fn best_exe_in_dir(dir: &Path, max_depth: usize) -> Option<PathBuf> {
     let mut best: Option<(u64, PathBuf)> = None;
     fn walk(dir: &Path, depth: usize, max_depth: usize, best: &mut Option<(u64, PathBuf)>) {
@@ -358,25 +391,30 @@ pub fn best_exe_in_dir(dir: &Path, max_depth: usize) -> Option<PathBuf> {
                     }
                     walk(&path, depth + 1, max_depth, best);
                 } else if ft.is_file() {
-                    if path
+                    let fname = path
+                        .file_name()
+                        .and_then(|f| f.to_str())
+                        .unwrap_or_default();
+                    if is_non_game_exe(fname) {
+                        continue;
+                    }
+                    let Ok(meta) = entry.metadata() else {
+                        continue;
+                    };
+                    let is_exe = path
                         .extension()
                         .and_then(|e| e.to_str())
                         .map(|e| e.eq_ignore_ascii_case("exe"))
-                        .unwrap_or(false)
-                    {
-                        let fname = path
-                            .file_name()
-                            .and_then(|f| f.to_str())
-                            .unwrap_or_default();
-                        if is_non_game_exe(fname) {
-                            continue;
-                        }
-                        if let Ok(meta) = entry.metadata() {
-                            let size = meta.len();
-                            if size > 300_000 {
-                                if best.as_ref().map(|(s, _)| size > *s).unwrap_or(true) {
-                                    *best = Some((size, path));
-                                }
+                        .unwrap_or(false);
+                    #[cfg(target_os = "linux")]
+                    let is_candidate = is_exe || is_linux_game_binary(&path, &meta);
+                    #[cfg(not(target_os = "linux"))]
+                    let is_candidate = is_exe;
+                    if is_candidate {
+                        let size = meta.len();
+                        if size > 300_000 {
+                            if best.as_ref().map(|(s, _)| size > *s).unwrap_or(true) {
+                                *best = Some((size, path));
                             }
                         }
                     }
@@ -420,6 +458,155 @@ pub fn parse_riot_client_installs(content: &str) -> Vec<(String, PathBuf, Option
         }
     }
     found
+}
+
+pub fn parse_heroic_legendary_installed(content: &str) -> Vec<(String, String, PathBuf, Option<PathBuf>)> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(content) else {
+        return Vec::new();
+    };
+    let Some(map) = val.as_object() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (app_name, entry) in map {
+        if entry.get("is_dlc").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let title = entry
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or(app_name)
+            .trim()
+            .to_string();
+        let Some(install_path) = entry
+            .get("install_path")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let exe = entry
+            .get("executable")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|rel| PathBuf::from(install_path).join(rel));
+        if !title.is_empty() {
+            found.push((app_name.clone(), title, PathBuf::from(install_path), exe));
+        }
+    }
+    found
+}
+
+pub fn parse_linux_desktop_game(content: &str) -> Option<(String, String, String, Option<String>)> {
+    let mut in_entry = false;
+    let mut name = String::new();
+    let mut exec_raw = String::new();
+    let mut path_dir: Option<String> = None;
+    let mut categories = String::new();
+    let mut entry_type = String::new();
+    let mut hidden = false;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            in_entry = line == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v.trim();
+        match key {
+            "Type" => entry_type = val.to_string(),
+            "Name" if name.is_empty() => name = val.to_string(),
+            "Exec" => exec_raw = val.to_string(),
+            "Path" if !val.is_empty() => path_dir = Some(val.to_string()),
+            "Categories" => categories = val.to_string(),
+            "NoDisplay" | "Hidden" if val.eq_ignore_ascii_case("true") => hidden = true,
+            _ => {}
+        }
+    }
+
+    if hidden || entry_type != "Application" || name.is_empty() || exec_raw.is_empty() {
+        return None;
+    }
+    let has_game_cat = categories
+        .split(';')
+        .any(|c| c.trim().eq_ignore_ascii_case("Game"));
+    if !has_game_cat {
+        return None;
+    }
+    let low_name = name.to_ascii_lowercase();
+    if matches!(
+        low_name.as_str(),
+        "steam" | "lutris" | "heroic games launcher" | "heroic" | "bottles" | "voltgeist" | "steam (runtime)" | "steam (native)"
+    ) {
+        return None;
+    }
+
+    let cleaned_exec: String = exec_raw
+        .split_whitespace()
+        .filter(|tok| !matches!(*tok, "%u" | "%U" | "%f" | "%F" | "%i" | "%c" | "%k" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cleaned_exec.is_empty() {
+        return None;
+    }
+    let low_exec = cleaned_exec.to_ascii_lowercase();
+    let platform = if low_exec.contains("lutris") {
+        "Lutris"
+    } else if low_exec.contains("heroic") {
+        "Heroic"
+    } else if low_exec.contains("steam://") || low_exec.contains("steam ") {
+        "Steam"
+    } else if low_exec.contains("flatpak") {
+        "Flatpak"
+    } else {
+        "Linux"
+    };
+    Some((name, platform.to_string(), cleaned_exec, path_dir))
+}
+
+pub fn split_posix_command(cmdline: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for ch in cmdline.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some('"') if ch == '\\' => escaped = true,
+            Some(_) => cur.push(ch),
+            None => match ch {
+                '\\' => escaped = true,
+                '"' | '\'' => quote = Some(ch),
+                c if c.is_whitespace() => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                _ => cur.push(ch),
+            },
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 pub fn parse_windows_url_shortcut(content: &str) -> Option<(String, Option<String>)> {
@@ -1198,7 +1385,7 @@ pub fn launch_game_entry(launch_uri: &str, install_dir: Option<&str>) -> Result<
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if target.contains("://") {
+        if target.contains("://") || target.starts_with("lutris:") {
             Command::new("xdg-open")
                 .arg(&target)
                 .spawn()
@@ -1206,23 +1393,69 @@ pub fn launch_game_entry(launch_uri: &str, install_dir: Option<&str>) -> Result<
             return Ok(format!("Launching {target}"));
         }
         let path = Path::new(&target);
-        if !path.exists() {
+        if path.exists() {
+            let mut cmd = Command::new(path);
+            if let Some(p) = params {
+                for arg in split_posix_command(&p) {
+                    cmd.arg(arg);
+                }
+            }
+            if let Some(dir) = work_dir {
+                cmd.current_dir(dir);
+            }
+            cmd.spawn()
+                .map_err(|e| format!("Failed to launch executable: {e}"))?;
+            return Ok(format!(
+                "Launched {}",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+        }
+
+        let full_cmd = match params {
+            Some(p) if !p.is_empty() => format!("{target} {p}"),
+            _ => target.clone(),
+        };
+        let tokens = split_posix_command(&full_cmd);
+        if tokens.is_empty() {
             return Err(format!("Game file not found: {target}"));
         }
-        let mut cmd = Command::new(path);
-        if let Some(p) = params {
-            for arg in p.split_whitespace() {
-                cmd.arg(arg);
+        let mut idx = 0usize;
+        let mut envs: Vec<(String, String)> = Vec::new();
+        if tokens[0] == "env" {
+            idx = 1;
+        }
+        while idx < tokens.len() {
+            if let Some((k, v)) = tokens[idx].split_once('=') {
+                if !k.is_empty() && !k.contains('/') {
+                    envs.push((k.to_string(), v.to_string()));
+                    idx += 1;
+                    continue;
+                }
             }
+            break;
+        }
+        if idx >= tokens.len() {
+            return Err(format!("Game command invalid: {target}"));
+        }
+        let program = &tokens[idx];
+        let mut cmd = Command::new(program);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        for arg in &tokens[idx + 1..] {
+            cmd.arg(arg);
         }
         if let Some(dir) = work_dir {
             cmd.current_dir(dir);
         }
         cmd.spawn()
-            .map_err(|e| format!("Failed to launch executable: {e}"))?;
+            .map_err(|e| format!("Failed to launch '{program}': {e}"))?;
         Ok(format!(
             "Launched {}",
-            path.file_name().unwrap_or_default().to_string_lossy()
+            Path::new(program)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
         ))
     }
 }
@@ -1699,6 +1932,70 @@ pub fn scan_installed_games(limit: usize) -> Vec<GameEntry> {
         scan_roots.push((up.join("Downloads").join("Games"), "Local"));
         scan_roots.push((up.join("Downloads").join("Repacks"), "Standalone"));
     }
+    #[cfg(target_os = "linux")]
+    if let Ok(home) = std::env::var("HOME") {
+        let h = PathBuf::from(&home);
+        scan_roots.push((h.join("Games"), "Linux"));
+        scan_roots.push((h.join("Games").join("Heroic"), "Heroic"));
+        scan_roots.push((h.join("Games").join("lutris"), "Lutris"));
+
+        // 2c. Heroic Games Launcher (Epic / Legendary manifests, native + Flatpak)
+        for heroic_json in [
+            h.join(".config/heroic/legendaryConfig/legendary/installed.json"),
+            h.join(".var/app/com.heroicgameslauncher.hgl/config/heroic/legendaryConfig/legendary/installed.json"),
+        ] {
+            if let Ok(content) = fs::read_to_string(&heroic_json) {
+                for (app_name, title, install_dir, exe_opt) in parse_heroic_legendary_installed(&content) {
+                    if !install_dir.is_dir() {
+                        continue;
+                    }
+                    let exe = exe_opt
+                        .filter(|p| p.is_file())
+                        .or_else(|| best_exe_in_dir(&install_dir, 4))
+                        .map(|p| p.to_string_lossy().to_string());
+                    let enriched = enrich_with_catalog(
+                        format!("heroic-{app_name}"),
+                        title,
+                        "Heroic",
+                        install_dir.to_string_lossy().to_string(),
+                        format!("heroic://launch/legendary/{app_name}"),
+                        exe,
+                    );
+                    push_unique_game(&mut games, &mut seen_keys, &mut seen_dirs, enriched);
+                }
+            }
+        }
+
+        // 2d. Linux desktop game shortcuts (Lutris, Heroic, Bottles, itch.io, native Linux games)
+        for app_dir in [
+            h.join(".local/share/applications"),
+            PathBuf::from("/usr/share/applications"),
+        ] {
+            if let Ok(entries) = fs::read_dir(&app_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                        continue;
+                    }
+                    let Ok(content) = fs::read_to_string(&path) else {
+                        continue;
+                    };
+                    if let Some((title, platform, exec_cmd, work_dir)) = parse_linux_desktop_game(&content) {
+                        let install_dir = work_dir.unwrap_or_default();
+                        let enriched = enrich_with_catalog(
+                            format!("desktop-{}", fnv1a_hex(&format!("{title}:{exec_cmd}"))),
+                            title,
+                            &platform,
+                            install_dir,
+                            exec_cmd,
+                            None,
+                        );
+                        push_unique_game(&mut games, &mut seen_keys, &mut seen_dirs, enriched);
+                    }
+                }
+            }
+        }
+    }
     for drive in 'C'..='Z' {
         let root_str = format!(r"{drive}:\");
         if !Path::new(&root_str).is_dir() {
@@ -2164,7 +2461,11 @@ pub fn search_and_add_game_match(query: &str) -> Option<GameEntry> {
             logo_data_uri: None,
         });
     }
-    if let Some(lb) = crate::gamedb::lookup_launchbox_local(query) {
+    if let Some(lb) = crate::gamedb::exact_artwork(query).or_else(|| {
+        if crate::gamedb::load_gamedb_config().enable_launchbox {
+            crate::gamedb::search_group(query,1).into_iter().next()
+        } else {None}
+    }).or_else(||crate::gamedb::lookup_launchbox_local(query)) {
         let (profile_name, accent_hex) = genre_to_profile_and_accent(&lb.genre);
         return Some(GameEntry {
             id: format!("lb-{}", lb.external_id),
@@ -2390,5 +2691,30 @@ mod tests {
         assert!(has_game_engine_signature(&unity_dir));
         assert!(!has_game_engine_signature(&plain_dir));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parses_linux_heroic_desktop_games_and_posix_exec_commands() {
+        let heroic = r#"{
+            "Sugar": {"title": "Rocket League", "install_path": "/home/user/Games/Heroic/RocketLeague", "executable": "Binaries/RocketLeague.exe", "is_dlc": false},
+            "DlcPack": {"title": "Soundtrack DLC", "install_path": "/home/user/Games/Heroic/DLC", "is_dlc": true}
+        }"#;
+        let parsed = parse_heroic_legendary_installed(heroic);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "Sugar");
+        assert_eq!(parsed[0].1, "Rocket League");
+
+        let desktop = "[Desktop Entry]\nType=Application\nName=Hades\nExec=env LUTRIS_SKIP_INIT=1 lutris lutris:rungameid/7 %U\nPath=/home/user/Games/Hades\nCategories=Game;ActionGame;\n";
+        let (title, platform, exec, work_dir) = parse_linux_desktop_game(desktop).unwrap();
+        assert_eq!(title, "Hades");
+        assert_eq!(platform, "Lutris");
+        assert_eq!(exec, "env LUTRIS_SKIP_INIT=1 lutris lutris:rungameid/7");
+        assert_eq!(work_dir.as_deref(), Some("/home/user/Games/Hades"));
+
+        let launcher_desktop = "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam %U\nCategories=Game;\n";
+        assert!(parse_linux_desktop_game(launcher_desktop).is_none());
+
+        let tokens = split_posix_command(r#"env FOO="bar baz" /opt/games/hades --fullscreen"#);
+        assert_eq!(tokens, vec!["env", "FOO=bar baz", "/opt/games/hades", "--fullscreen"]);
     }
 }

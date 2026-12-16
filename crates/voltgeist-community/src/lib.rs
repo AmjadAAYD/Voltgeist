@@ -15,8 +15,8 @@ pub use moderation::{
 };
 pub use store::{
     community_data_dir, BadgeCatalogEntry, CommunityActionResult, CommunityFeedResponse,
-    CommunityItem, CommunityItemKind, CommunityMember, CommunityRequestItem, CommunityStore,
-    IdentityVaultProfile, PublicChatMessage,
+    CommunityItem, CommunityItemComment, CommunityItemKind, CommunityMember, CommunityRequestItem,
+    CommunityStore, IdentityVaultProfile, PublicChatMessage,
 };
 
 #[cfg(test)]
@@ -111,6 +111,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
 
         let mut store = CommunityStore::load_from_dir(&dir);
+        assert!(store.worker.offline_mode);
+        assert!(store.get_local_identity().is_none());
         let up = store.upload_item(
             "dev-a",
             "Macros",
@@ -120,13 +122,13 @@ mod tests {
             "{\"macro\":\"M4\"}",
         );
         assert!(up.ok);
-        let chat = store.send_public_chat("Tester", "Hello public board!").unwrap();
-        assert_eq!(chat.last().unwrap().body, "Hello public board!");
+        let chat = store.send_public_chat("Tester", "offline persistence fixture").unwrap();
+        assert_eq!(chat.last().unwrap().body, "offline persistence fixture");
 
         let reloaded = CommunityStore::load_from_dir(&dir);
         let listed = reloaded.list_items(Some("Macros"), "dev-a");
         assert!(listed.items.iter().any(|i| i.title == "Quick Dodge Macro"));
-        assert!(reloaded.list_chat().iter().any(|m| m.body == "Hello public board!"));
+        assert!(reloaded.list_chat().iter().any(|m| m.body == "offline persistence fixture"));
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,3 +1,4 @@
+import {useLiveGamepad} from "../../hooks/useLiveGamepad";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { backend, type PlayerSlot } from "../../bridge";
 import { playCue } from "../../audio";
@@ -86,31 +87,15 @@ export function CurvesPage({ slot, config, variant, onChange, onApplyConfig }: C
   const curve = config.curves[ch];
   const chMeta = CHANNELS.find((c) => c.id === ch) ?? CHANNELS[0];
 
-  useEffect(() => {
-    let raf = 0;
-    const poll = () => {
-      const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
-      const pad = Array.from(pads).find((p) => p !== null);
-      if (pad) {
-        const lx = pad.axes[0] ?? 0;
-        const ly = pad.axes[1] ?? 0;
-        const rx = pad.axes[2] ?? 0;
-        const ry = pad.axes[3] ?? 0;
-        const lt = pad.buttons[6]?.value ?? 0;
-        const rt = pad.buttons[7]?.value ?? 0;
-        setLiveAxes({ lx, ly, rx, ry, lt, rt, active: true });
-        if (Math.hypot(lx, ly) > 0.12) {
-          setTraceL((prev) => [...prev.slice(-60), [lx, ly]]);
-        }
-        if (Math.hypot(rx, ry) > 0.12) {
-          setTraceR((prev) => [...prev.slice(-60), [rx, ry]]);
-        }
-      }
-      raf = requestAnimationFrame(poll);
-    };
-    raf = requestAnimationFrame(poll);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+  const input=useLiveGamepad(slot.slot_index,true,24);
+  useEffect(()=>{
+    const {lx,rx,lt,rt,connected}=input;
+    const ly=-input.ly,ry=-input.ry;
+    setLiveAxes({lx,ly,rx,ry,lt,rt,active:connected});
+    if(!connected){setTraceL([]);setTraceR([]);return}
+    if(Math.hypot(lx,ly)>.12) setTraceL(prev=>[...prev.slice(-60),[lx,ly]]);
+    if(Math.hypot(rx,ry)>.12) setTraceR(prev=>[...prev.slice(-60),[rx,ry]]);
+  },[input]);
 
   function updateCurve(patch: Partial<typeof curve>) {
     onChange((prev) => {

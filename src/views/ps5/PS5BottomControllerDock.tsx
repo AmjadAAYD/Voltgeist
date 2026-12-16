@@ -1,5 +1,21 @@
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import {uiText} from "../../uiText";
+import {getGameSirModelSpec} from "../../lib/gamesirModels";
+import { memo, useEffect, useState, type ReactNode } from "react";
+import {LiveSurface} from "../../components/LiveController";
+import { motion } from "framer-motion";
+import {
+  ChevronUp,
+  Gamepad2,
+  Leaf,
+  Monitor,
+  MousePointer2,
+  Radio,
+  Scan,
+  Sun,
+  Vibrate,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { backend, isTauriRuntime, type OverlayConfig, type PlayerSlot } from "../../bridge";
 import { playCue } from "../../audio";
 import { FloatingMediaWidget } from "../../components/FloatingMediaWidget";
@@ -13,6 +29,7 @@ import {
 import type { StudioConfigState } from "../studio/studioConfig";
 
 interface PS5BottomControllerDockProps {
+  dashboardSelected:boolean;
   open: boolean;
   onToggleOpen: () => void;
   onClose: () => void;
@@ -42,40 +59,6 @@ interface PS5BottomControllerDockProps {
   onSurpriseMe: () => void;
 }
 
-const DOCK_RANDOM_RGB_PALETTE = [
-  "#38BDF8",
-  "#A855F7",
-  "#34D399",
-  "#F43F5E",
-  "#F59E0B",
-  "#6366F1",
-  "#2DD4BF",
-  "#EC4899",
-];
-
-function pickRandomDockRgb(previous?: string): string {
-  const pool = previous
-    ? DOCK_RANDOM_RGB_PALETTE.filter((c) => c !== previous)
-    : DOCK_RANDOM_RGB_PALETTE;
-  const idx = Math.floor(Math.random() * pool.length);
-  return pool[idx] ?? "#38BDF8";
-}
-
-function parseHexToRgb(hex: string | null | undefined): [number, number, number] | null {
-  if (!hex) return null;
-  const cleaned = hex.trim().replace(/^#/, "");
-  if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) return null;
-  const n = Number.parseInt(cleaned, 16);
-  return [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff];
-}
-
-function isUsableGlowColor(hex: string | null | undefined): boolean {
-  const rgb = parseHexToRgb(hex);
-  if (!rgb) return false;
-  const [r, g, b] = rgb;
-  return r + g + b >= 52;
-}
-
 function computeBatteryRing(pct: number | null | undefined, connected: boolean): {
   level: 0 | 1 | 2 | 3 | 4;
   fillRatio: number;
@@ -83,23 +66,16 @@ function computeBatteryRing(pct: number | null | undefined, connected: boolean):
   color: string;
 } {
   if (!connected || pct === null || pct === undefined || !Number.isFinite(pct)) {
-    return { level: 0, fillRatio: 0, displayNum: "--", color: "rgba(198, 206, 218, 0.44)" };
+    return { level: 0, fillRatio: 0, displayNum: "--", color: "rgba(218, 228, 244, 0.36)" };
   }
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const fillRatio = clamped / 100;
-  if (clamped >= 88) return { level: 4, fillRatio, displayNum: String(clamped), color: "#34D399" };
-  if (clamped >= 63) return { level: 3, fillRatio, displayNum: String(clamped), color: "#34D399" };
-  if (clamped >= 38) return { level: 2, fillRatio, displayNum: String(clamped), color: "#FBBF24" };
-  if (clamped > 0) return { level: 1, fillRatio, displayNum: String(clamped), color: "#FB7185" };
-  return { level: 0, fillRatio: 0, displayNum: "0", color: "#FB7185" };
+  if (clamped >= 63) return { level: clamped >= 88 ? 4 : 3, fillRatio, displayNum: `${clamped}%`, color: "#F8FAFC" };
+  if (clamped >= 38) return { level: 2, fillRatio, displayNum: `${clamped}%`, color: "#FDE68A" };
+  return { level: clamped > 0 ? 1 : 0, fillRatio, displayNum: `${clamped}%`, color: "#FDA4AF" };
 }
 
-/**
- * Circular live battery indicator:
- * Displays numeric percentage inside a machined dark metallic gauge ring
- * (4-level BLE on KeyLinker X20/X20 Pro; exact 0-100% KRLY 0x31 on X10).
- */
-function BatteryLevelCircle({
+function BatteryRingCompact({
   pct,
   connected,
   batteryLabel,
@@ -114,131 +90,181 @@ function BatteryLevelCircle({
 }) {
   const { level, fillRatio, displayNum, color } = computeBatteryRing(pct, connected);
   const charging = Boolean(connected && batteryLabel && /charging/i.test(batteryLabel));
-  const isWired = Boolean(connected && (pct === null || pct === undefined) && batteryLabel && /^wired$/i.test(batteryLabel.trim()));
+  const isWired = Boolean(
+    connected && (pct === null || pct === undefined) && batteryLabel && /^wired$/i.test(batteryLabel.trim())
+  );
   const isGameSir = Boolean(modelId?.startsWith("gamesir_"));
-  const r = 13.5;
+  const r = 9.5;
   const circ = 2 * Math.PI * r;
   const dashOffset = circ * (1 - fillRatio);
 
   const tooltip =
     connected && pct !== null && pct !== undefined
-      ? `${
-          isGameSir
-            ? "GameSir HID Battery"
-            : modelId === "x10"
-              ? "EasySMX X10 KRLY BLE Battery"
-              : modelId === "x20" || modelId === "x20_pro" || modelId === "generic_keylinker"
-                ? "EasySMX KeyLinker BLE Battery"
-                : "Controller Battery"
-        } (${displayNum}%)${charging ? " · Charging" : ""}`
+      ? `${isGameSir ? "GameSir HID Battery" : "Controller Battery"} (${displayNum})${charging ? " · Charging" : ""}`
       : isWired
-        ? "USB Wired Power (no internal battery)"
+        ? "USB Wired Power"
         : charging
           ? "Charging via USB"
           : connected
-            ? isGameSir
-              ? "Reading GameSir HID battery telemetry..."
-              : nativeSupported === false
-                ? "Connected (use Bluetooth or native HID/BLE for live battery %)"
-                : modelId === "x10"
-                  ? "Reading X10 battery via KRLY BLE (keep PC Bluetooth ON)"
-                  : "Reading controller battery over BLE (keep PC Bluetooth ON)"
-            : "Battery level not reported";
+            ? nativeSupported === false
+              ? "Connected (use Bluetooth or native HID/BLE for live battery %)"
+              : "Reading live battery telemetry..."
+            : "No controller connected";
 
   return (
-    <div
+    <span
       data-testid="bottom-pill-battery-ring"
       data-battery-level={level}
       title={tooltip}
       style={{
-        position: "relative",
-        width: 38,
-        height: 38,
         display: "inline-flex",
         alignItems: "center",
-        justifyContent: "center",
+        gap: 6,
         flexShrink: 0,
       }}
     >
-      <svg width="38" height="38" viewBox="0 0 34 34" style={{ transform: "rotate(-90deg)" }}>
-        <circle
-          cx="17"
-          cy="17"
-          r={r}
-          fill="rgba(10, 12, 16, 0.72)"
-          stroke={isWired ? "rgba(56, 189, 248, 0.45)" : "rgba(255, 255, 255, 0.14)"}
-          strokeWidth="2.3"
-        />
-        {level > 0 && (
+      <svg width="24" height="24" viewBox="0 0 24 24" style={{ transform: "rotate(-90deg)", flexShrink: 0 }}>
+        <circle cx="12" cy="12" r={r} fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="2.4" />
+        {(fillRatio > 0 || isWired) && (
           <circle
-            cx="17"
-            cy="17"
+            cx="12"
+            cy="12"
             r={r}
             fill="none"
-            stroke={charging ? "#34D399" : color}
-            strokeWidth="2.6"
+            stroke={isWired ? "#93C5FD" : color}
+            strokeWidth="2.4"
             strokeLinecap="round"
             strokeDasharray={circ}
-            strokeDashoffset={dashOffset}
-            style={{
-              transition: "stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1), stroke 220ms ease",
-            }}
+            strokeDashoffset={isWired ? 0 : dashOffset}
+            style={{ transition: "stroke-dashoffset 280ms ease" }}
           />
         )}
       </svg>
       <span
         style={{
-          position: "absolute",
-          fontFamily: "var(--font-futuristic)",
-          fontSize: isWired ? 8 : displayNum.length >= 3 ? 8.5 : 9.5,
-          fontWeight: 700,
-          color: isWired ? "#7DD3FC" : level > 0 ? "#F8FAFC" : "rgba(218, 224, 234, 0.56)",
-          lineHeight: 1,
-          letterSpacing: "0.01em",
+          fontSize: 12.5,
+          fontWeight: 600,
+          color: connected ? "#F8FAFC" : "rgba(210, 220, 236, 0.56)",
+          fontVariantNumeric: "tabular-nums",
+          minWidth: 26,
         }}
       >
         {isWired ? "USB" : displayNum}
       </span>
-      {charging && (
-        <span
-          aria-label="Charging"
+    </span>
+  );
+}
+
+function PS5PillSlider({
+  icon,
+  label,
+  value,
+  disabled,
+  eco,
+  onChange,
+}: {
+  icon: ReactNode;
+  label: string;
+  value: number;
+  disabled: boolean;
+  eco: boolean;
+  onChange: (next: number) => void;
+}) {
+  const pct = Math.max(0, Math.min(100, value));
+  return (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "max-content minmax(55px,1fr) 38px",
+        alignItems: "center",
+        gap: 10,
+        opacity: disabled ? 0.42 : 1,
+      }}
+    >
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 8,
+          fontSize: 13,
+          fontWeight: 500,
+          color: "rgba(232, 238, 248, 0.90)",
+          whiteSpace: "nowrap",
+        }}
+      >
+        <span style={{ color: "rgba(220, 230, 245, 0.80)", display: "inline-flex" }}>{icon}</span>
+        {label}
+      </span>
+
+      <div
+        className="vg-ps5-slider-track"
+        style={{
+          position: "relative",
+          height: 12,
+          borderRadius: 999,
+          background: "rgba(255, 255, 255, 0.14)",
+          overflow: "hidden",
+          display: "flex",
+          alignItems: "center",
+        }}
+      >
+        <div
+          style={{
+            width: `${pct}%`,
+            height: "100%",
+            borderRadius: 999,
+            background: "linear-gradient(90deg, rgba(240, 245, 255, 0.92), #FFFFFF)",
+            boxShadow: "0 0 14px rgba(255, 255, 255, 0.45)",
+            transition: "width 80ms linear",
+            pointerEvents: "none",
+          }}
+        />
+        <input
+          type="range"
+          min={0}
+          max={100}
+          disabled={disabled}
+          value={pct}
+          aria-label={label}
+          onChange={(e) => onChange(Number(e.target.value))}
           style={{
             position: "absolute",
-            top: -1,
-            right: -1,
-            width: 13,
-            height: 13,
-            borderRadius: "50%",
-            background: "#0B111C",
-            border: "1px solid rgba(52, 211, 153, 0.72)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "0 0 8px rgba(52, 211, 153, 0.65)",
+            inset: 0,
+            width: "100%",
+            height: "100%",
+            opacity: 0,
+            cursor: disabled ? "default" : "pointer",
+            margin: 0,
           }}
-        >
-          <svg width="8" height="8" viewBox="0 0 24 24" fill="#34D399">
-            <path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z" />
-          </svg>
-        </span>
-      )}
+        />
+      </div>
+
+      <span
+        style={{
+          fontSize: 12,
+          fontWeight: 600,
+          color: "rgba(226, 234, 246, 0.82)",
+          textAlign: "right",
+          fontVariantNumeric: "tabular-nums",
+        }}
+      >
+        {eco ? "ECO" : `${pct}%`}
+      </span>
     </div>
   );
 }
 
 /**
- * Bottom-Right Metallic Dark-Grey Controller Dock + No-Blur No-Scroll Quick Panel
- * + Clean Right-Side Controller Render (above Date/Greeting when collapsed, smoothly hides when expanded).
+ * Concept B: PlayStation 5 Control Center Bottom-Right Stack
+ * [Piston Date/Greeting] -> [PS5 Control Center Card (when expanded)] -> [PS5 Rounded Pill Dock] -> [Bottom-Right Media Mini-Bar]
  */
 export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
-  open,
+  dashboardSelected,open,
   onToggleOpen,
   onClose,
   slots,
   activeSlot,
   studioConfig,
-  cardFlipped,
-  onToggleCardFlip,
   muted,
   surpriseFeedback,
   pistonHeader,
@@ -291,130 +317,78 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
       unlisten?.();
     };
   }, []);
-  const prevConnectedRef = useRef<boolean>(isConnected);
-  const [fallbackGlowHex, setFallbackGlowHex] = useState<string>(() => pickRandomDockRgb());
-  const [justConnected, setJustConnected] = useState<boolean>(isConnected);
-  const [connectBurstId, setConnectBurstId] = useState<number>(isConnected ? 1 : 0);
-
-  useEffect(() => {
-    let timer: number | undefined;
-    if (isConnected && !prevConnectedRef.current) {
-      setFallbackGlowHex((prev) => pickRandomDockRgb(prev));
-      setJustConnected(true);
-      setConnectBurstId((n) => n + 1);
-      timer = window.setTimeout(() => setJustConnected(false), 2400);
-    } else if (!isConnected) {
-      setJustConnected(false);
-    }
-    prevConnectedRef.current = isConnected;
-    return () => {
-      if (timer !== undefined) window.clearTimeout(timer);
-    };
-  }, [isConnected]);
-
-  // Brief arrival bloom when mounted already connected
-  useEffect(() => {
-    if (!isConnected) return;
-    const timer = window.setTimeout(() => setJustConnected(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  const isRainbowRgb =
-    isConnected &&
-    Boolean(activeSlot?.has_rgb) &&
-    !activeSlot?.eco_mode &&
-    (studioConfig.rgb.mode === "Rainbow" ||
-      studioConfig.rgb.mode === "Cycle" ||
-      studioConfig.rgb.effect === "rainbow_wave" ||
-      studioConfig.rgb.effect === "color_fade");
-
-  const useExplicitControllerRgb =
-    isConnected &&
-    Boolean(activeSlot?.has_rgb) &&
-    !activeSlot?.eco_mode &&
-    studioConfig.rgb.mode !== "Off" &&
-    !isRainbowRgb &&
-    isUsableGlowColor(studioConfig.rgb.colorHex);
-
-  const activeGlowHex = useExplicitControllerRgb ? studioConfig.rgb.colorHex : fallbackGlowHex;
-  const [glowR, glowG, glowB] = parseHexToRgb(activeGlowHex) ?? [56, 189, 248];
-  const isAutoScanning = !isConnected;
 
   const currentFinishLabel =
-    activeSlot?.available_finishes.find((f) => f.id === activeSlot.finish_id)?.label ??
-    "Standard";
+    activeSlot?.available_finishes.find((f) => f.id === activeSlot.finish_id)?.label ?? "Standard";
   const shortPadName = activeSlot
     ? activeSlot.display_name.replace(/^EasySMX\s+/i, "")
-    : "Connect Controller";
+    : uiText("Connect Controller");
   const activeLivingWorld =
     ambient.livingMode === "fixed"
       ? LIVING_WORLDS.find((w) => w.id === ambient.livingWorldId) ?? LIVING_WORLDS[0]
       : LIVING_WORLDS[ambient.livingSeed % LIVING_WORLDS.length] ?? LIVING_WORLDS[0];
 
-  const quickTiles: {
-    id: string;
-    label: string;
-    kind: "toggle" | "action";
-    active: boolean;
-    disabled: boolean;
-    onClick: () => void;
-  }[] = [
+  const quickTiles = [
     {
       id: "eco",
-      label: "Eco Saver",
-      kind: "toggle",
+      label: "Eco",
+      icon: <Leaf size={22} strokeWidth={1.85} />,
       active: Boolean(activeSlot?.eco_mode),
-      onClick: () => activeSlot && onToggleEco(activeSlot.slot_index),
       disabled: !activeSlot,
+      onClick: () => activeSlot && onToggleEco(activeSlot.slot_index),
     },
     {
       id: "pcmode",
       label: "PC Mode",
-      kind: "toggle",
+      icon: <Monitor size={22} strokeWidth={1.85} />,
       active: studioConfig.pcMode.enabled,
-      onClick: onTogglePcMode,
       disabled: false,
+      onClick: onTogglePcMode,
     },
     {
       id: "haptics",
       label: "Haptics",
-      kind: "toggle",
+      icon: <Radio size={22} strokeWidth={1.85} />,
       active: studioConfig.vibration.universalHaptics && !activeSlot?.eco_mode,
-      onClick: onToggleHaptics,
       disabled: Boolean(activeSlot?.eco_mode),
+      onClick: onToggleHaptics,
     },
     {
       id: "mouse",
-      label: "Mouse Mode",
-      kind: "toggle",
+      label: "Mouse",
+      icon: <MousePointer2 size={22} strokeWidth={1.85} />,
       active: studioConfig.mouseMode.enabled,
-      onClick: onToggleMouseMode,
       disabled: false,
+      onClick: onToggleMouseMode,
     },
     {
       id: "overlay",
-      label: "HUD Overlay",
-      kind: "toggle",
+      label: "HUD",
+      icon: <Scan size={22} strokeWidth={1.85} />,
       active: Boolean(overlayCfg?.enabled),
+      disabled: false,
       onClick: () => {
         playCue("enter");
         void backend.toggleOverlayWindow().then(setOverlayCfg);
       },
-      disabled: false,
     },
     {
       id: "sound",
-      label: muted ? "UI Muted" : "UI Sounds",
-      kind: "toggle",
+      label: muted ? "Muted" : "Sounds",
+      icon: muted ? <VolumeX size={22} strokeWidth={1.85} /> : <Volume2 size={22} strokeWidth={1.85} />,
       active: !muted,
-      onClick: onToggleMuted,
       disabled: false,
+      onClick: onToggleMuted,
     },
   ];
 
+  const batteryText =
+    activeSlot?.connected && activeSlot.battery_pct !== null && activeSlot.battery_pct !== undefined
+      ? ` · ${Math.round(activeSlot.battery_pct)}%`
+      : "";
+
   return (
     <>
-      {/* Transparent Click-Away Listener ONLY (Zero blur, zero screen dimming!) */}
       {open && (
         <div
           data-testid="dock-clickaway-layer"
@@ -431,18 +405,13 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
         />
       )}
 
-      {/* Bottom-Right Anchored Stack:
-          [Right-Side Frameless Controller (hides when expanded)]
-          -> [Piston Date/Greeting Header]
-          -> [No-Scroll Metallic Quick Panel (when expanded)]
-          -> [Sculpted Metallic Dark-Grey Controller Pill] */}
       <div
         data-testid="horizon-bottom-dock-stack"
         className="wake-ui-part wake-ui-d3"
         style={{
           position: "fixed",
-          right: 36,
-          bottom: 14,
+          right: 44,
+          bottom: 16,
           zIndex: 124,
           display: "flex",
           flexDirection: "column",
@@ -451,196 +420,183 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
           pointerEvents: "none",
         }}
       >
-        {/* Clean Right-Side Controller right above the date/greeting (No glow; smoothly hides on expand and returns on collapse) */}
-        <AnimatePresence initial={false}>
-          {!open && activeSlot && (
-            <motion.div
-              key={`right-side-pad-${activeSlot.model_id}-${activeSlot.finish_id}`}
-              data-testid="horizon-right-side-controller"
-              initial={{ opacity: 0, y: 12, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.9 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              style={{
-                pointerEvents: "auto",
-                display: "flex",
-                justifyContent: "flex-end",
-                paddingRight: 10,
-                marginBottom: -4,
-              }}
-            >
-              <img
-                src={cardFlipped ? activeSlot.rear_image_path : activeSlot.image_path}
-                alt={activeSlot.display_name}
-                title={`${activeSlot.display_name} (click to flip front/rear)`}
-                onClick={onToggleCardFlip}
-                style={{
-                  width: 246,
-                  maxHeight: 160,
-                  objectFit: "contain",
-                  cursor: "pointer",
-                  filter: "drop-shadow(0 18px 26px rgba(0, 0, 0, 0.72))",
-                  transition: "transform 180ms ease",
-                }}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Piston Greeting Header: Rides smoothly upward above the detached Media Pod & Quick Panel */}
-        {pistonHeader && (
-          <motion.div
-            layout="position"
-            transition={{ type: "spring", stiffness: 380, damping: 32 }}
-            style={{ pointerEvents: "auto" }}
-          >
+        <div className="vgQuickStack" data-expanded={open}>
+          <div className="vgQuickHeading">
+            {dashboardSelected&&activeSlot&&<div className="vgDashboard" inert={open}>
+              <LiveSurface flat model={activeSlot.model_id} finish={activeSlot.finish_id}>
+                <img src={activeSlot.image_path} alt={activeSlot.display_name}/>
+              </LiveSurface>
+            </div>}
             {pistonHeader}
-          </motion.div>
-        )}
-
-        {/* Detached macOS / Rainmeter Floating Media Pod (10px air gap above Quick Panel, matching dark obsidian finish) */}
-        <FloatingMediaWidget open={open} />
-
-        {/* Upward Expanding Quick Panel (Tall enough to fit EVERY control cleanly with ZERO scrollbar!) */}
-        <AnimatePresence initial={false}>
-          {open && (
-            <motion.div
-              key="bottom-quick-panel"
-              data-testid="controller-pill-popover"
-              role="dialog"
-              aria-label="Controller Quick Panel"
-              initial={{ opacity: 0, height: 0, y: 14, scale: 0.97 }}
-              animate={{ opacity: 1, height: "auto", y: 0, scale: 1 }}
-              exit={{ opacity: 0, height: 0, y: 10, scale: 0.97 }}
-              transition={{ type: "spring", stiffness: 400, damping: 34 }}
-              style={{
-                width: 408,
-                overflow: "hidden",
-                transformOrigin: "bottom right",
-                pointerEvents: "auto",
-              }}
-            >
-              <div
-                style={{
-                  borderRadius: 20,
-                  padding: "11px 13px",
-                  background:
-                    "linear-gradient(180deg, rgba(31, 34, 41, 0.96) 0%, rgba(19, 21, 27, 0.98) 54%, rgba(14, 16, 21, 0.99) 100%)",
-                  border: "1px solid rgba(255, 255, 255, 0.14)",
-                  boxShadow:
-                    "0 24px 56px rgba(0, 0, 0, 0.76), inset 0 1px 0 rgba(255, 255, 255, 0.16)",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 7,
-                }}
-              >
-                {/* Header Telemetry + Quick Actions */}
-                <div
-                  style={{
-                    padding: "9px 11px",
-                    borderRadius: 13,
-                    background: "rgba(255, 255, 255, 0.04)",
-                    border: "1px solid rgba(255, 255, 255, 0.09)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 8,
-                  }}
-                >
-                  {activeSlot ? (
-                    <>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+          </div>
+          <div className="vgQuickSlide" inert={!open}>
+           <div style={{minHeight:0,overflow:"hidden"}}>
+            <div role="dialog" aria-label="Controller Quick Panel" data-testid="controller-pill-popover"
+             className="vg-ps5-cc-panel" style={{width:396,maxWidth:"calc(100vw - 48px)",pointerEvents:open?"auto":"none"}}>
+              <div className="vg-ps5-cc-inner">
+                {/* Header Row: Bare Controller Thumbnail + Title/Subtitle + Open Studio / Add Pill */}
+                {activeSlot ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                        <img
+                          src={activeSlot.image_path}
+                          alt={activeSlot.display_name}
+                          style={{
+                            width: 58,
+                            height: 44,
+                            objectFit: "contain",
+                            flexShrink: 0,
+                            filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.45))",
+                          }}
+                        />
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontFamily: "var(--font-display)", fontSize: 14.5, fontWeight: 700, color: "#FFFFFF" }}>
+                          <div
+                            style={{
+                              fontFamily: "var(--font-display)",
+                              fontSize: 16,
+                              fontWeight: 600,
+                              color: "#FFFFFF",
+                              letterSpacing: "-0.015em",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
                             {activeSlot.display_name}
                           </div>
-                          <div style={{ fontSize: 11, color: "rgba(216, 224, 234, 0.68)", marginTop: 2 }}>
+                          <div
+                            style={{
+                              fontSize: 12,
+                              color: "rgba(216, 226, 240, 0.72)",
+                              marginTop: 2,
+                              whiteSpace: "nowrap",
+                            }}
+                          >
                             Player {activeSlot.slot_index} ·{" "}
                             {activeSlot.connected
-                              ? `${activeSlot.transport_label} · ${activeSlot.polling_hz} Hz`
-                              : "Offline (local profile)"}
+                              ? `${activeSlot.transport_label}${batteryText}`
+                              : "Offline profile"}
                           </div>
-                        </div>
-                        <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
-                          <button
-                            type="button"
-                            data-testid="popover-scan-live-btn"
-                            onClick={onRefreshLive}
-                            style={metallicChipStyle}
-                          >
-                            Scan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playCue("enter");
-                              onClose();
-                              onOpenStudio();
-                            }}
-                            style={metallicPrimaryChipStyle}
-                          >
-                            Studio
-                          </button>
-                        </div>
-                      </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
-                        <button
-                          type="button"
-                          data-testid="popover-vibrate-btn"
-                          onClick={onVibrateTest}
-                          disabled={Boolean(activeSlot.eco_mode)}
-                          style={{
-                            ...metallicPrimaryChipStyle,
-                            height: 30,
-                            fontSize: 11.5,
-                            opacity: activeSlot.eco_mode ? 0.42 : 1,
-                          }}
-                        >
-                          Vibrate Pad
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="popover-surprise-btn"
-                          onClick={onSurpriseMe}
-                          style={{
-                            ...metallicChipStyle,
-                            height: 30,
-                            fontSize: 11.5,
-                          }}
-                        >
-                          Surprise Me
-                        </button>
-                      </div>
-                      {surpriseFeedback && (
-                        <div style={{ fontSize: 11, color: "#CBD5E1", lineHeight: 1.3 }}>
-                          {surpriseFeedback}
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-                      <div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: "#FFFFFF" }}>No controller assigned</div>
-                        <div style={{ fontSize: 11, color: "rgba(216, 224, 234, 0.62)", marginTop: 2 }}>
-                          Connect via USB / 2.4 GHz / BLE or pick a model.
                         </div>
                       </div>
                       <button
                         type="button"
-                        data-testid="popover-add-first-btn"
                         onClick={() => {
-                          onOpenPickerForSlot(1);
+                          playCue("enter");
                           onClose();
+                          onOpenStudio();
                         }}
-                        style={metallicPrimaryChipStyle}
+                        className="vg-ps5-header-pill"
                       >
-                        + Add
+                        Open Studio
                       </button>
                     </div>
-                  )}
-                </div>
 
-                {/* Player Slots P1-P4 */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
+                    <div className="ccActions">
+                      <button
+                        type="button"
+                        data-testid="popover-scan-live-btn"
+                        onClick={onRefreshLive}
+                        className="vg-ps5-mini-pill"
+                      >
+                        Scan
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="popover-vibrate-btn"
+                        disabled={Boolean(activeSlot.eco_mode)}
+                        onClick={onVibrateTest}
+                        className="vg-ps5-mini-pill"
+                      >
+                        Vibrate
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="popover-surprise-btn"
+                        disabled={Boolean(activeSlot.eco_mode)} onClick={onSurpriseMe}
+                        className="vg-ps5-mini-pill"
+                      >
+                        Surprise
+                      </button>
+                      {activeSlot.available_finishes.length > 1 && (
+                        <button
+                          type="button"
+                          title={`Finish: ${currentFinishLabel}`}
+                          onClick={() => onChangeFinish(activeSlot.slot_index)}
+                          className="vg-ps5-mini-pill"
+                          style={{ flex: "1 1 0", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                        >
+                          {currentFinishLabel}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onOpenPickerForSlot(activeSlot.slot_index);
+                          onClose();
+                        }}
+                        className="vg-ps5-mini-pill"
+                      >
+                        Switch
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveSlot(activeSlot.slot_index)}
+                        className="vg-ps5-mini-pill vg-ps5-mini-pill-danger"
+                        style={{ marginLeft: "auto" }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    {surpriseFeedback && (
+                      <div style={{ fontSize: 11.5, color: "#CBD5E1", lineHeight: 1.35 }}>
+                        {surpriseFeedback}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: 44,
+                          height: 44,
+                          borderRadius: 14,
+                          background: "rgba(255, 255, 255, 0.08)",
+                          display: "grid",
+                          placeItems: "center",
+                          color: "rgba(232, 240, 252, 0.85)",
+                          flexShrink: 0,
+                        }}
+                      >
+                        <Gamepad2 size={22} strokeWidth={1.8} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontFamily: "var(--font-display)", fontSize: 15.5, fontWeight: 600, color: "#FFFFFF" }}>
+                          No controller assigned
+                        </div>
+                        <div style={{ fontSize: 12, color: "rgba(216, 226, 240, 0.68)", marginTop: 2 }}>
+                          Connect via USB / 2.4 GHz / BLE
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="popover-add-first-btn"
+                      onClick={() => {
+                        onOpenPickerForSlot(1);
+                        onClose();
+                      }}
+                      className="vg-ps5-header-pill vg-ps5-header-pill-primary"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                )}
+
+                {/* Rounded PS5 Player Pills (P1 - P4) */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8 }}>
                   {[1, 2, 3, 4].map((idx) => {
                     const s = slots.find((item) => item.slot_index === idx) ?? null;
                     const isActive = activeSlot?.slot_index === idx;
@@ -649,6 +605,7 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                         key={idx}
                         type="button"
                         data-testid={`popover-slot-${idx}`}
+                        title={s ? `Player ${idx}: ${s.display_name}` : `Assign Player ${idx}`}
                         onClick={() => {
                           if (s) onSelectSlot(idx);
                           else {
@@ -656,157 +613,90 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                             onClose();
                           }
                         }}
-                        style={{
-                          padding: "6px 5px",
-                          borderRadius: 11,
-                          border: `1px solid ${isActive ? "rgba(255, 255, 255, 0.42)" : "rgba(255,255,255,0.10)"}`,
-                          background: isActive
-                            ? "linear-gradient(180deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.09) 100%)"
-                            : "rgba(255,255,255,0.04)",
-                          color: "#FFFFFF",
-                          cursor: "pointer",
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "center",
-                          gap: 2,
-                        }}
+                        className={`vg-ps5-slot-pill ${isActive ? "is-active" : ""}`}
                       >
-                        <span style={{ fontSize: 9.5, fontWeight: 700, color: isActive ? "#FFFFFF" : "rgba(210,218,228,0.56)" }}>
-                          P{idx}
-                        </span>
-                        <span style={{ fontSize: 10.5, fontWeight: 600, maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {s ? s.display_name.replace(/^EasySMX\s+/i, "") : "+ Empty"}
-                        </span>
+                        P{idx}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* 2x3 Quick Toggles */}
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
+                {/* 2x3 Iconic PS5 Control Center Squircle Toggle Tiles */}
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 10 }}>
                   {quickTiles.map((tile) => (
                     <button
                       key={tile.id}
                       type="button"
                       data-testid={`popover-tile-${tile.id}`}
+                      aria-pressed={tile.active}
                       disabled={tile.disabled}
                       onClick={tile.onClick}
-                      style={{
-                        height: 44,
-                        padding: "6px 9px",
-                        borderRadius: 11,
-                        border: `1px solid ${tile.active ? "rgba(255, 255, 255, 0.36)" : "rgba(255,255,255,0.10)"}`,
-                        background: tile.active
-                          ? "linear-gradient(180deg, rgba(240, 244, 248, 0.95) 0%, rgba(210, 218, 228, 0.92) 100%)"
-                          : "rgba(255,255,255,0.045)",
-                        color: tile.active ? "#0E1117" : "#F1F5F9",
-                        opacity: tile.disabled ? 0.38 : 1,
-                        cursor: tile.disabled ? "default" : "pointer",
-                        display: "flex",
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        justifyContent: "space-between",
-                      }}
+                      className={`vg-ps5-cc-tile ${tile.active ? "is-active" : ""}`}
                     >
-                      <span
-                        style={{
-                          fontSize: 8.5,
-                          fontWeight: 700,
-                          letterSpacing: "0.07em",
-                          color: tile.active
-                            ? "#334155"
-                            : tile.kind === "action"
-                              ? "#94A3B8"
-                              : "rgba(203, 213, 225, 0.62)",
-                        }}
-                      >
-                        {tile.kind === "action" ? "OPEN ->" : tile.active ? "ON" : "OFF"}
-                      </span>
-                      <span style={{ fontSize: 11.5, fontWeight: 600 }}>{tile.label}</span>
+                      <span className="vg-ps5-cc-tile-icon">{tile.icon}</span>
+                      <span className="vg-ps5-cc-tile-label">{tile.label}</span>
                     </button>
                   ))}
                 </div>
 
-                {/* Compact Sliders */}
-                <div
-                  style={{
-                    padding: "8px 11px",
-                    borderRadius: 11,
-                    background: "rgba(255,255,255,0.04)",
-                    border: "1px solid rgba(255,255,255,0.09)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 6,
-                    opacity: activeSlot?.eco_mode ? 0.45 : 1,
-                  }}
-                >
-                  {activeSlot?.has_rgb && (
-                    <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
-                        <span style={{ color: "rgba(218, 226, 236, 0.78)" }}>RGB Brightness</span>
-                        <span style={{ fontWeight: 700 }}>{activeSlot?.eco_mode ? "ECO" : `${studioConfig.rgb.brightness}%`}</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        disabled={Boolean(activeSlot?.eco_mode)}
-                        value={studioConfig.rgb.brightness}
-                        onChange={(e) => onChangeRgbBrightness(Number(e.target.value))}
-                        className="ps5-slider"
-                      />
-                    </label>
-                  )}
-                  <label style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}>
-                      <span style={{ color: "rgba(218, 226, 236, 0.78)" }}>Master Vibration</span>
-                      <span style={{ fontWeight: 700 }}>{activeSlot?.eco_mode ? "ECO" : `${studioConfig.vibration.masterIntensity}%`}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
+                {/* Smooth PS5 Pill Sliders */}
+                <div style={{ display: "flex", flexDirection: "column", gap: 11, paddingTop: 2 }}>
+                  {activeSlot?.has_rgb && !activeSlot.model_id.startsWith("eightbitdo_") && (!activeSlot.model_id.startsWith("gamesir_")||["home_ring_8k","cyclone_4zone"].includes(getGameSirModelSpec(activeSlot.model_id)?.lightingStyle??"")) && (
+                    <PS5PillSlider
+                      icon={<Sun size={16} strokeWidth={1.9} />}
+                      label="RGB · Draft"
+                      value={studioConfig.rgb.brightness}
                       disabled={Boolean(activeSlot?.eco_mode)}
-                      value={studioConfig.vibration.masterIntensity}
-                      onChange={(e) => onChangeMasterVibration(Number(e.target.value))}
-                      className="ps5-slider"
+                      eco={Boolean(activeSlot?.eco_mode)}
+                      onChange={onChangeRgbBrightness}
                     />
-                  </label>
+                  )}
+                  <PS5PillSlider
+                    icon={<Vibrate size={16} strokeWidth={1.9} />}
+                    label="Vibration · Draft"
+                    value={studioConfig.vibration.masterIntensity}
+                    disabled={Boolean(activeSlot?.eco_mode)}
+                    eco={Boolean(activeSlot?.eco_mode)}
+                    onChange={onChangeMasterVibration}
+                  />
                 </div>
 
-                {/* Backdrop Motion Compact Row */}
+                {/* Quiet Footer Atmosphere Row */}
                 <div
                   data-testid="popover-ambient-panel"
                   style={{
-                    padding: "7px 11px",
-                    borderRadius: 11,
-                    background: "rgba(255,255,255,0.04)",
-                    border: "1px solid rgba(255,255,255,0.09)",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 6,
+                    gap: 8,
+                    paddingTop: 8,
+                    borderTop: "1px solid rgba(255, 255, 255, 0.10)",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <div style={{ fontSize: 11, color: "rgba(226, 232, 240, 0.82)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      <strong>Atmosphere:</strong>{" "}
-                      {ambient.livingMode === "still"
-                        ? "Still (0% GPU)"
-                        : ambient.livingMode === "fixed"
-                          ? activeLivingWorld.name
-                          : `Evolve · ${activeLivingWorld.name}`}
-                    </div>
-                    <div style={{ display: "inline-flex", alignItems: "center", gap: 5, flexShrink: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                    <span
+                      style={{
+                        fontSize: 12.5,
+                        color: "rgba(218, 228, 242, 0.78)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      Atmosphere ·{" "}
+                      <span style={{ color: "#F8FAFC", fontWeight: 500 }}>
+                        {ambient.livingMode === "still" ? "Still" : activeLivingWorld.name}
+                      </span>
+                    </span>
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: 12, flexShrink: 0 }}>
                       {ambient.livingMode === "evolve" && (
                         <button
                           type="button"
                           data-testid="popover-ambient-next-btn"
-                          title="Morph smoothly to next living shader world"
                           onClick={() => {
                             playCue("nav");
                             updateAmbient({ livingSeed: ambient.livingSeed + 1 });
                           }}
-                          style={{ ...metallicChipStyle, height: 22, padding: "0 8px", fontSize: 10 }}
+                          className="vg-ps5-text-btn"
                         >
                           Next
                         </button>
@@ -818,15 +708,16 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                           playCue("nav");
                           setMotionExpanded((v) => !v);
                         }}
-                        style={{ ...metallicChipStyle, height: 22, padding: "0 9px", fontSize: 10 }}
+                        className="vg-ps5-text-btn"
                       >
-                        {motionExpanded ? "Hide" : "Tune"}
+                        {motionExpanded ? "Done" : "Tune"}
                       </button>
                     </div>
                   </div>
+
                   {motionExpanded && (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 7, paddingTop: 2 }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
                         {(
                           [
                             { id: "evolve", label: "Evolve" },
@@ -842,11 +733,8 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                               playCue("nav");
                               updateAmbient({ livingMode: opt.id });
                             }}
-                            style={
-                              ambient.livingMode === opt.id
-                                ? { ...metallicPrimaryChipStyle, height: 24, fontSize: 10.5 }
-                                : { ...metallicChipStyle, height: 24, fontSize: 10.5 }
-                            }
+                            className={`vg-ps5-slot-pill ${ambient.livingMode === opt.id ? "is-active" : ""}`}
+                            style={{ height: 28, fontSize: 11.5 }}
                           >
                             {opt.label}
                           </button>
@@ -861,7 +749,7 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                             updateAmbient({ livingWorldId: e.target.value as LivingWorldId });
                           }}
                           className="hz-select"
-                          style={{ height: 28, fontSize: 11 }}
+                          style={{ height: 30, fontSize: 11.5, borderRadius: 10 }}
                         >
                           {LIVING_WORLDS.map((w) => (
                             <option key={w.id} value={w.id}>
@@ -871,7 +759,7 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                         </select>
                       )}
                       {ambient.livingMode !== "still" && (
-                        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 5 }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: 6 }}>
                           <button
                             type="button"
                             data-testid="living-dashboard-art-on"
@@ -879,11 +767,8 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                               playCue("nav");
                               updateAmbient({ dashboardArt: true });
                             }}
-                            style={
-                              ambient.dashboardArt
-                                ? { ...metallicPrimaryChipStyle, height: 23, fontSize: 10 }
-                                : { ...metallicChipStyle, height: 23, fontSize: 10 }
-                            }
+                            className={`vg-ps5-slot-pill ${ambient.dashboardArt ? "is-active" : ""}`}
+                            style={{ height: 26, fontSize: 11 }}
                           >
                             Game Art + Worlds
                           </button>
@@ -894,11 +779,8 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                               playCue("nav");
                               updateAmbient({ dashboardArt: false });
                             }}
-                            style={
-                              !ambient.dashboardArt
-                                ? { ...metallicPrimaryChipStyle, height: 23, fontSize: 10 }
-                                : { ...metallicChipStyle, height: 23, fontSize: 10 }
-                            }
+                            className={`vg-ps5-slot-pill ${!ambient.dashboardArt ? "is-active" : ""}`}
+                            style={{ height: 26, fontSize: 11 }}
                           >
                             Pure Worlds
                           </button>
@@ -907,56 +789,19 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
                     </div>
                   )}
                 </div>
-
-                {/* Clean Footer Action Row */}
-                {activeSlot && (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    {activeSlot.available_finishes.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => onChangeFinish(activeSlot.slot_index)}
-                        style={{ ...metallicChipStyle, height: 29, padding: "0 10px", fontSize: 11 }}
-                      >
-                        {currentFinishLabel}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onOpenPickerForSlot(activeSlot.slot_index);
-                        onClose();
-                      }}
-                      style={{ ...metallicChipStyle, flex: 1, height: 29, fontSize: 11 }}
-                    >
-                      Switch Model
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveSlot(activeSlot.slot_index)}
-                      style={{
-                        ...metallicChipStyle,
-                        height: 29,
-                        padding: "0 11px",
-                        fontSize: 11,
-                        color: "#FDA4AF",
-                        borderColor: "rgba(251, 113, 133, 0.3)",
-                      }}
-                    >
-                      Remove P{activeSlot.slot_index}
-                    </button>
-                  </div>
-                )}
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+           </div>
+          </div>
+        </div>
 
-        {/* High-Craft Modern Metallic Dark-Grey Sculpted Controller Pill (Compositor-Only Racing Outline + RGB Connect Glow) */}
+        {/* Concept B: PlayStation 5 Rounded Pill Controller Dock */}
         <motion.button
           type="button"
           data-testid="horizon-bottom-controller-pill"
-          data-scan-state={isAutoScanning ? "scanning" : "connected"}
-          data-glow-color={isConnected ? (isRainbowRgb ? "rainbow" : activeGlowHex) : "scanning"}
+          className="vg-controller-dock vg-ps5-dock-pill"
+          aria-expanded={open}
+          data-scan-state={isConnected ? "connected" : "scanning"}
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.985 }}
           transition={{ duration: 0.14 }}
@@ -969,234 +814,104 @@ export const PS5BottomControllerDock = memo(function PS5BottomControllerDock({
             position: "relative",
             width: 396,
             maxWidth: "calc(100vw - 48px)",
-            height: 68,
-            padding: "7px 14px 7px 9px",
-            borderRadius: 21,
-            background:
-              "linear-gradient(180deg, rgba(50, 55, 65, 0.97) 0%, rgba(28, 31, 38, 0.99) 46%, rgba(16, 18, 24, 1) 100%)",
-            border: open
-              ? "1px solid rgba(255, 255, 255, 0.30)"
-              : "1px solid rgba(255, 255, 255, 0.16)",
-            boxShadow: isConnected
-              ? justConnected
-                ? `0 0 24px rgba(${glowR}, ${glowG}, ${glowB}, 0.42), 0 16px 36px rgba(0, 0, 0, 0.74), inset 0 1px 0 rgba(255, 255, 255, 0.30)`
-                : `0 0 14px rgba(${glowR}, ${glowG}, ${glowB}, 0.22), 0 14px 32px rgba(0, 0, 0, 0.66), inset 0 1px 0 rgba(255, 255, 255, 0.24)`
-              : open
-                ? "0 18px 40px rgba(0, 0, 0, 0.76), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.65)"
-                : "0 14px 32px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(255, 255, 255, 0.20), inset 0 -1px 0 rgba(0, 0, 0, 0.62)",
-            color: "#F8FAFC",
+            height: 50,
+            padding: "0 12px 0 14px",
+            borderRadius: 999,
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 12,
+            gap: 10,
             cursor: "pointer",
             whiteSpace: "nowrap",
-            contain: "layout style",
-            transition: "box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 360ms ease",
           }}
         >
-          {/* Full-Pill Perimeter Rim: 100% GPU-Composited Rotating Conic Ring (0 Blink Repaints, Silky up to 300 FPS) */}
-          {isAutoScanning ? (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10, minWidth: 0, flex: 1 }}>
+            {/* Clean bare controller thumbnail or crisp Gamepad icon */}
             <span
-              aria-hidden="true"
-              data-testid="dock-pill-scan-outline"
-              className="hz-pill-border-mask"
+              style={{
+                width: 34,
+                height: 28,
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
             >
-              <span className="hz-pill-conic-spinner" />
-            </span>
-          ) : (
-            <span
-              key={connectBurstId}
-              aria-hidden="true"
-              data-testid="dock-pill-rgb-glow"
-              className={`hz-pill-border-mask ${justConnected ? "hz-pill-connect-surge" : ""}`}
-            >
-              {isRainbowRgb ? (
-                <span className="hz-pill-rainbow-spinner" />
-              ) : (
-                <span
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    background: `linear-gradient(90deg, ${activeGlowHex} 0%, rgba(255,255,255,0.68) 50%, ${activeGlowHex} 100%)`,
-                    opacity: justConnected ? 0.85 : 0.24,
-                  }}
+              {activeSlot ? (
+                <img
+                  src={activeSlot.image_path}
+                  alt={activeSlot.display_name}
+                  style={{ width: 34, height: 28, objectFit: "contain" }}
                 />
+              ) : (
+                <Gamepad2 size={20} strokeWidth={1.85} color="rgba(232, 240, 252, 0.88)" />
               )}
             </span>
-          )}
 
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 12, minWidth: 0, position: "relative", zIndex: 3 }}>
-          {/* Recessed Machined Dark Titanium Controller Bay */}
-          <span
-            style={{
-              width: 62,
-              height: 52,
-              borderRadius: 14,
-              background: "linear-gradient(180deg, #0D1015 0%, #191D25 100%)",
-              border: "1px solid rgba(255, 255, 255, 0.12)",
-              boxShadow: "inset 0 2px 7px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(255, 255, 255, 0.08)",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "hidden",
-              flexShrink: 0,
-            }}
-          >
-            {activeSlot ? (
-              <img
-                src={activeSlot.image_path}
-                alt={activeSlot.display_name}
-                style={{ width: 52, height: 40, objectFit: "contain" }}
-              />
-            ) : (
-              <span style={{ fontSize: 19, fontWeight: 700, color: "#94A3B8" }}>+</span>
-            )}
-          </span>
-
-          {/* Subtle Vertical Machined Groove */}
-          <span
-            style={{
-              width: 1,
-              height: 32,
-              background:
-                "linear-gradient(180deg, transparent 0%, rgba(255,255,255,0.16) 50%, transparent 100%)",
-              flexShrink: 0,
-            }}
-          />
-
-          {/* Connection LED Dot + Circular 4-Level Battery Ring */}
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 9 }}>
+            {/* Live Connection Status Dot */}
             <span
-              className={isAutoScanning ? "hz-scan-dot-pulse" : undefined}
+              className={!isConnected ? "hz-scan-dot-pulse" : undefined}
               style={{
-                width: 8.5,
-                height: 8.5,
+                width: 7.5,
+                height: 7.5,
                 borderRadius: "50%",
                 backgroundColor: isConnected ? "#34D399" : "#7DD3FC",
                 boxShadow: isConnected
-                  ? `0 0 9px rgba(${glowR}, ${glowG}, ${glowB}, 0.9), 0 0 6px rgba(52, 211, 153, 0.85)`
+                  ? "0 0 8px rgba(52, 211, 153, 0.85)"
                   : "0 0 8px rgba(125, 211, 252, 0.75)",
                 flexShrink: 0,
               }}
             />
-            <BatteryLevelCircle
+
+            {/* Crisp Circular Battery Arc + % */}
+            <BatteryRingCompact
               pct={activeSlot?.battery_pct}
               connected={isConnected}
               batteryLabel={activeSlot?.battery_label}
               modelId={activeSlot?.model_id}
               nativeSupported={activeSlot?.native_supported}
             />
-          </span>
 
-          {/* Model + Finish Stack */}
-          <span
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "flex-start",
-              lineHeight: 1.18,
-              minWidth: 0,
-              overflow: "hidden",
-            }}
-          >
+            {/* Clean Single-Line Controller Name & Status */}
             <span
               style={{
                 fontFamily: "var(--font-display)",
-                fontSize: 14.5,
-                fontWeight: 600,
+                fontSize: 13.5,
                 color: "#F8FAFC",
-                letterSpacing: "-0.01em",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
-                maxWidth: 195,
+                whiteSpace: "nowrap",
+                flex: 1,
+                textAlign: "left",
               }}
             >
-              {activeSlot ? `${shortPadName} · ${currentFinishLabel}` : shortPadName}
+              <strong style={{ fontWeight: 600 }}>{shortPadName}</strong>
+              <span style={{ color: "rgba(212, 222, 238, 0.68)", fontWeight: 400 }}>
+                {" · "}
+                {activeSlot
+                  ? activeSlot.connected
+                    ? "Connected"
+                    : `P${activeSlot.slot_index} Scanning`
+                  : "Scanning"}
+              </span>
             </span>
-            <span
-              style={{
-                fontSize: 11.5,
-                fontWeight: 500,
-                color: isConnected ? "#6EE7B7" : "rgba(186, 230, 253, 0.78)",
-                marginTop: 2,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                maxWidth: 195,
-              }}
-            >
-              {activeSlot
-                ? activeSlot.connected
-                  ? `Player ${activeSlot.slot_index} · Connected`
-                  : `Player ${activeSlot.slot_index} · Auto-scanning`
-                : "Auto-scanning · Click to assign"}
-            </span>
-          </span>
           </span>
 
-          {/* Recessed Circular Metallic Chevron Well */}
-          <span
-            style={{
-              position: "relative",
-              zIndex: 3,
-              width: 34,
-              height: 34,
-              borderRadius: 11,
-              background: "rgba(255, 255, 255, 0.06)",
-              border: "1px solid rgba(255, 255, 255, 0.11)",
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <motion.svg
-              width="15"
-              height="15"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="rgba(232, 238, 246, 0.88)"
-              strokeWidth="2.3"
-              strokeLinecap="round"
-              strokeLinejoin="round"
+          {/* Circular PS5 Chevron Button */}
+          <span className="vg-ps5-dock-chevron">
+            <motion.span
+              style={{ display: "inline-flex" }}
               animate={{ rotate: open ? 180 : 0 }}
               transition={{ duration: 0.18 }}
             >
-              <path d="M18 15l-6-6-6 6" />
-            </motion.svg>
+              <ChevronUp size={15} strokeWidth={2.2} />
+            </motion.span>
           </span>
         </motion.button>
+
+        {/* Bottom-Right Media Mini-Bar occupying the bottom-right footer space cleanly */}
+        <FloatingMediaWidget open={open} />
       </div>
     </>
   );
 });
-
-const metallicChipStyle: React.CSSProperties = {
-  height: 26,
-  padding: "0 11px",
-  borderRadius: 9,
-  background: "linear-gradient(180deg, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.04) 100%)",
-  border: "1px solid rgba(255, 255, 255, 0.13)",
-  color: "#E2E8F0",
-  fontSize: 11,
-  fontWeight: 600,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-};
-
-const metallicPrimaryChipStyle: React.CSSProperties = {
-  height: 26,
-  padding: "0 12px",
-  borderRadius: 9,
-  background: "linear-gradient(180deg, rgba(248, 250, 252, 0.96) 0%, rgba(214, 222, 232, 0.94) 100%)",
-  border: "1px solid rgba(255, 255, 255, 0.45)",
-  color: "#0F172A",
-  fontSize: 11,
-  fontWeight: 700,
-  cursor: "pointer",
-  display: "inline-flex",
-  alignItems: "center",
-  justifyContent: "center",
-};

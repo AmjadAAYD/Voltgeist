@@ -84,11 +84,23 @@ pub struct GameSirDeviceDescriptor {
 
 /// Maps verified GameSir `VID_3537` Product IDs to Voltgeist native models.
 pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDescriptor> {
+    gamesir_device_from_vid_pid_and_name(vid, pid, None)
+}
+
+/// Maps verified GameSir `VID_3537` Product IDs with optional USB product string disambiguation.
+/// Handles shared PIDs (`0x0575` Cyclone 2 vs idle G7 Pro 8K dongle, `0x1004` G7 Pro White Trimode
+/// dock vs T4 Kaleid) and non-configurable fallback PIDs (`0x103C`, `0x10B8`, `0x10A9`).
+pub fn gamesir_device_from_vid_pid_and_name(
+    vid: u16,
+    pid: u16,
+    product_name: Option<&str>,
+) -> Option<GameSirDeviceDescriptor> {
     if vid != GAMESIR_VID {
         return None;
     }
+    let lower_name = product_name.unwrap_or("").to_ascii_lowercase();
     let (model_id, name, transport, max_polling_hz, is_idle_dongle) = match pid {
-        // Cyclone 2 (verified: 1053 wired FW3, 101D wired FW1, 100B dongle connected, 102A wireless, 0575 idle/extras)
+        // Cyclone 2 (verified: 1053 wired FW3, 101D wired FW1, 100B dongle connected, 102A wireless)
         0x1053 | 0x101D => (
             ControllerModelId::GamesirCyclone2,
             "GameSir Cyclone 2",
@@ -103,21 +115,42 @@ pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDe
             1000,
             false,
         ),
-        0x0575 => (
-            ControllerModelId::GamesirCyclone2,
-            "GameSir Cyclone 2 (2.4 GHz Dongle)",
-            GameSirTransportKind::Dongle24G,
-            1000,
-            true,
-        ),
+        // 0x0575 is shared: wired Cyclone 2 reports "GameSir-Cyclone 2", idle G7 Pro 8K dongle reports "Gamepad".
+        0x0575 => {
+            if !lower_name.is_empty() && !lower_name.contains("cyclone") {
+                (
+                    ControllerModelId::GamesirG7Pro8k,
+                    "GameSir G7 Pro 8K (Idle Dongle)",
+                    GameSirTransportKind::Dongle24G,
+                    8000,
+                    true,
+                )
+            } else {
+                (
+                    ControllerModelId::GamesirCyclone2,
+                    "GameSir Cyclone 2 (2.4 GHz Dongle)",
+                    GameSirTransportKind::Dongle24G,
+                    1000,
+                    true,
+                )
+            }
+        }
         // G7 Pro 8K PC (verified: Nioh 10C7/10C8, Aimlabs 10C5/10C6, Royal2 1032/1033,
-        // Championship 10B7/10B9, Plain Black 1034/1035/10B8, Plain White 0913/0914)
-        0x10C5 | 0x10C7 | 0x1032 | 0x10B7 | 0x1034 | 0x0913 | 0x10B8 => (
+        // Championship 10B7/10B9, Plain Black 1034/1035, Plain White 0913/0914)
+        0x10C5 | 0x10C7 | 0x1032 | 0x10B7 | 0x1034 | 0x0913 => (
             ControllerModelId::GamesirG7Pro8k,
             "GameSir G7 Pro 8K",
             GameSirTransportKind::UsbWired,
             8000,
             false,
+        ),
+        // 0x10B8 is the 1034/1035 plain-HID fallback (input-only, no 0x0F config channel).
+        0x10B8 => (
+            ControllerModelId::GamesirG7Pro8k,
+            "GameSir G7 Pro 8K (Plain HID)",
+            GameSirTransportKind::UsbWired,
+            1000,
+            true,
         ),
         0x10C6 | 0x10C8 | 0x1033 | 0x10B9 | 0x1035 | 0x0914 => (
             ControllerModelId::GamesirG7Pro8k,
@@ -126,20 +159,41 @@ pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDe
             8000,
             false,
         ),
-        // G7 Pro (verified: 109B/109C Shadow Ember, 10BA/10BB Amazon, 1003/1004 White, 105D/105E ZZZ, 106A/106B, 1022 GIP, 100A)
+        // G7 Pro (verified: 109B/109C Shadow Ember, 10BA/10BB Amazon, 1003/1004 White, 105D/105E ZZZ,
+        // 106A/106B, 10A7/10A8 Wuchang, 10A9 Wuchang 1000 Hz locked, 1022 GIP, 100A HID composite)
         0x109B | 0x10BA | 0x1003 | 0x105D | 0x106A | 0x10A7 | 0x100A => (
             ControllerModelId::GamesirG7Pro,
             "GameSir G7 Pro",
-            GameSirTransportKind::UsbWired,
+            GameSirTransportKind::XboxGip,
             1000,
             false,
         ),
-        0x109C | 0x10BB | 0x1004 | 0x105E | 0x106B | 0x10A8 => (
+        0x109C | 0x10BB | 0x105E | 0x106B | 0x10A8 => (
             ControllerModelId::GamesirG7Pro,
             "GameSir G7 Pro",
             GameSirTransportKind::Dongle24G,
             1000,
             false,
+        ),
+        // 0x1004 is shared between G7 Pro White Trimode dock and T4 Kaleid; guard when product string is known.
+        0x1004 => {
+            if !lower_name.is_empty() && !lower_name.contains("g7 pro") {
+                return None;
+            }
+            (
+                ControllerModelId::GamesirG7Pro,
+                "GameSir G7 Pro",
+                GameSirTransportKind::Dongle24G,
+                1000,
+                false,
+            )
+        }
+        0x10A9 => (
+            ControllerModelId::GamesirG7Pro,
+            "GameSir G7 Pro (Wuchang Locked 1000 Hz)",
+            GameSirTransportKind::Dongle24G,
+            1000,
+            true,
         ),
         0x1022 => (
             ControllerModelId::GamesirG7Pro,
@@ -148,13 +202,21 @@ pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDe
             1000,
             false,
         ),
-        // Tarantula Pro 8K (verified: 103D PC/XBOX config mode, 103C non-PC mode)
-        0x103D | 0x103C | 0x10B5 => (
+        // Tarantula Pro 8K (verified: 103D PC/XBOX config mode, 10FF newer / MenaRD units;
+        // 103C is plain HID / non-PC mode where the 0x0F config channel does not answer)
+        0x103D | 0x10FF | 0x10B5 => (
             ControllerModelId::GamesirTarantulaPro8k,
             "GameSir Tarantula Pro 8K",
             GameSirTransportKind::UsbWired,
             8000,
             false,
+        ),
+        0x103C => (
+            ControllerModelId::GamesirTarantulaPro8k,
+            "GameSir Tarantula Pro 8K (Non-PC Mode)",
+            GameSirTransportKind::UsbWired,
+            1000,
+            true,
         ),
         0x10B6 => (
             ControllerModelId::GamesirTarantulaPro8k,
@@ -163,13 +225,13 @@ pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDe
             8000,
             false,
         ),
-        // G7 SE (verified: 1010 descriptor 6.30, 1069/10A0 firmware 6.64)
-        0x1010 | 0x1069 | 0x10A0 | 0x1005 | 0x1006 => (
+        // G7 SE (verified: 1010 descriptor 6.30, 1069/108F firmware 6.64 GIP, 10A0 XInput fallback)
+        0x1010 | 0x1069 | 0x108F | 0x10A0 | 0x1005 | 0x1006 => (
             ControllerModelId::GamesirG7Se,
             "GameSir G7 SE",
             GameSirTransportKind::XboxGip,
             1000,
-            false,
+            pid == 0x10A0,
         ),
         _ => return None,
     };
@@ -183,6 +245,34 @@ pub fn gamesir_device_from_vid_pid(vid: u16, pid: u16) -> Option<GameSirDeviceDe
         max_polling_hz,
         is_idle_dongle,
     })
+}
+
+/// Returns true only for GameSir PIDs whose 0xFFF0 vendor HID channel actively answers 0x0F config commands.
+pub fn gamesir_pid_supports_fff0_config(pid: u16) -> bool {
+    matches!(
+        pid,
+        0x1053
+            | 0x101D
+            | 0x100B
+            | 0x102A
+            | 0x100C
+            | 0x10C5
+            | 0x10C7
+            | 0x1032
+            | 0x10B7
+            | 0x1034
+            | 0x0913
+            | 0x10C6
+            | 0x10C8
+            | 0x1033
+            | 0x10B9
+            | 0x1035
+            | 0x0914
+            | 0x103D
+            | 0x10FF
+            | 0x10B5
+            | 0x10B6
+    )
 }
 
 pub type GameSirPacket = [u8; GAMESIR_HID_REPORT_LEN];
@@ -352,13 +442,47 @@ pub fn gamesir_keycode_from_label(label: &str) -> u8 {
         "RS DOWN" | "R-STICK DOWN" => 26,
         "RS LEFT" | "R-STICK LEFT" => 27,
         "RS RIGHT" | "R-STICK RIGHT" => 28,
+        "L5" | "C1" => 0x1F,
+        "R5" | "C2" => 0x20,
+        "C3" => 0x21,
+        "C4" => 0x22,
+        "T1" => 0x23,
+        "T2" => 0x24,
+        "T3" => 0x25,
+        // Verified US keyboard row-major codes (Esc = 0x32 .. RCtrl = 0x79)
+        "ESC" | "ESCAPE" => 0x32,
+        "TAB" => 0x4D,
+        "KEY Q" | "Q" => 0x4E,
+        "KEY W" | "W" => 0x4F,
+        "KEY E" | "E" => 0x50,
+        "KEY R" | "R" => 0x51,
+        "KEY A" => 0x5C,
+        "KEY S" | "S" => 0x5D,
+        "KEY D" | "D" => 0x5E,
+        "KEY F" | "F" => 0x5F,
+        "ENTER" => 0x67,
+        "LSHIFT" | "LEFT SHIFT" => 0x68,
+        "KEY C" | "C" => 0x6B,
+        "LCTRL" | "LEFT CTRL" => 0x74,
+        "WIN" | "SUPER" => 0x75,
+        "LALT" | "LEFT ALT" => 0x76,
+        "SPACE" => 0x77,
+        // Verified media & mouse codes
+        "PLAY/PAUSE" | "MEDIA PLAY/PAUSE" => 0x95,
+        "NEXT" | "MEDIA NEXT" => 0x97,
+        "PREV" | "MEDIA PREVIOUS" => 0x98,
+        "VOL +" | "VOLUME UP" => 0x99,
+        "VOL -" | "VOLUME DOWN" => 0x9A,
+        "VOLUME MUTE" => 0x9B,
         "MUTE" => 230,
         "SHIFT" | "SHIFT LAYER" => 231,
-        "MOUSE LEFT" => 200,
-        "MOUSE MIDDLE" => 201,
-        "MOUSE RIGHT" => 202,
-        "SCROLL UP" => 205,
-        "SCROLL DOWN" => 206,
+        "MOUSE LEFT" | "LEFT CLICK" => 0xC8,
+        "MOUSE MIDDLE" | "MIDDLE CLICK" => 0xC9,
+        "MOUSE RIGHT" | "RIGHT CLICK" => 0xCA,
+        "MOUSE 4" => 0xCB,
+        "MOUSE 5" => 0xCC,
+        "SCROLL UP" | "MOUSE SCROLL UP" => 0xCD,
+        "SCROLL DOWN" | "MOUSE SCROLL DOWN" => 0xCE,
         _ => 0,
     }
 }
@@ -1303,6 +1427,8 @@ pub struct GameSirLiveState {
     pub ry: f32,
     pub lt: u8,
     pub rt: u8,
+    pub l5: bool,
+    pub r5: bool,
     pub l4: bool,
     pub r4: bool,
     pub m: bool,
@@ -1403,6 +1529,8 @@ pub fn parse_gamesir_state_report(d: &[u8]) -> Option<GameSirLiveState> {
         ry: norm_u8_axis(d[4]),
         lt: d[8],
         rt: d[9],
+        l5: false,
+        r5: false,
         l4: (back & (1 << 3)) != 0,
         r4: (back & (1 << 4)) != 0,
         m: (back & (1 << 5)) != 0,
@@ -1582,6 +1710,9 @@ pub struct GameSirFullApplyPayload {
     pub remaps: Vec<(String, [u8; 3])>,
     /// Hardware turbo rates: `(source_label, hz_0_to_30)`.
     pub turbo_hz: Vec<(String, u8)>,
+    /// Cyclone 2 Continuous Trigger (tap to hold/release) flags at remap record `+4`.
+    #[serde(default)]
+    pub continuous_trigger: Vec<(String, bool)>,
     /// Per-paddle macros (`L4/R4/L5/R5/C1..C4/T1..T3`).
     pub macros: Vec<GameSirPaddleMacroWrite>,
     pub gyro_aim: Option<GameSirMotionWrite>,
@@ -1788,18 +1919,25 @@ pub fn compile_gamesir_register_writes(
     match model {
         ControllerModelId::GamesirCyclone2 => {
             let rate = gamesir_report_rate_code(p.polling_hz.min(1000));
-            writes.push(GameSirRegWrite { bank, addr: 0x002E, data: vec![rate] });
+            // Verified Cyclone 2 Fun_Data layout:
+            // 0x002B = dpad_diagonal_lock, 0x002C = xinput_abxy_swap,
+            // 0x002D = switch_abxy_swap, 0x002E = report_rate.
             writes.push(GameSirRegWrite {
                 bank,
-                addr: 0x0033,
-                data: vec![u8::from(p.dpad_diagonal_lock), u8::from(p.xinput_abxy_swap), u8::from(p.switch_abxy_swap)],
+                addr: 0x002B,
+                data: vec![
+                    u8::from(p.dpad_diagonal_lock),
+                    u8::from(p.xinput_abxy_swap),
+                    u8::from(p.switch_abxy_swap),
+                    rate,
+                ],
             });
         }
         ControllerModelId::GamesirG7Pro8k => {
             let rate = gamesir_report_rate_code(p.polling_hz);
             writes.push(GameSirRegWrite { bank, addr: 0x002E, data: vec![rate] });
             if let Some(bits) = p.stick_resolution_shared {
-                let code = 12u8.saturating_sub(bits.clamp(10, 12));
+                let code = 12u8.saturating_sub(bits.clamp(8, 12));
                 writes.push(GameSirRegWrite { bank, addr: 0x0030, data: vec![code] });
             }
         }
@@ -1855,16 +1993,32 @@ pub fn compile_gamesir_register_writes(
         }
     }
 
-    // 4. Hardware Turbo (Cyclone 2 / G7 Pro 8K / Tarantula Pro 8K: record+4/5 in Cyclone layout)
+    // 4. Hardware Turbo (Cyclone 2 / G7 Pro 8K / Tarantula Pro 8K)
+    // Each standard 7-byte button slot sits at [turbo_on @ addr-2, turbo_speed @ addr-1,
+    // map_on @ addr, key1 @ addr+1, key2 @ addr+2, key3 @ addr+3, toggle @ addr+4].
+    // Writing turbo to addr-2 preserves byte +4 (Continuous Trigger) and avoids overflowing
+    // into the next button's turbo_on byte.
     if is_cyclone_family {
         for (src, hz) in &p.turbo_hz {
             if let Some(addr) = remap_slot_addr(model, src) {
                 let speed = (*hz).min(30);
-                // Byte +4 is turbo enable (0/1), byte +5 is speed (0..30 Hz) on standard 7-byte button slots
-                if addr <= 0x00AB {
+                let turbo_addr = if (0x0042..=0x00AB).contains(&addr) {
+                    Some(addr - 2)
+                } else if model == ControllerModelId::GamesirCyclone2
+                    && matches!(addr, 0x00B2 | 0x0151)
+                {
+                    Some(addr - 2)
+                } else if model == ControllerModelId::GamesirCyclone2 && addr == 0x01F5 {
+                    Some(0x01EE)
+                } else if model == ControllerModelId::GamesirCyclone2 && addr == 0x0211 {
+                    Some(0x020A)
+                } else {
+                    None
+                };
+                if let Some(t_addr) = turbo_addr {
                     writes.push(GameSirRegWrite {
                         bank,
-                        addr: addr + 4,
+                        addr: t_addr,
                         data: vec![u8::from(speed > 0), speed],
                     });
                 }
@@ -1872,31 +2026,62 @@ pub fn compile_gamesir_register_writes(
         }
     }
 
+    // 4b. Cyclone 2 Continuous Trigger (tap-to-hold toggle at remap record + 4)
+    if model == ControllerModelId::GamesirCyclone2 {
+        for (src, enabled) in &p.continuous_trigger {
+            if let Some(addr) = remap_slot_addr(model, src) {
+                writes.push(GameSirRegWrite {
+                    bank,
+                    addr: addr + 4,
+                    data: vec![u8::from(*enabled)],
+                });
+            }
+        }
+    }
+
     // 5. Hardware Paddle Macros (Cyclone 2 L4/R4; G7 Pro 8K L4/R4/L5/R5; Tarantula 9 buttons L4..T3)
+    // Layout starting at base + 5:
+    //   +0: status flags (bit0 = active, bit1 = hold_to_trigger, bit2 = loop_enabled)
+    //   +1..+2: loop_ms (16-bit big-endian)
+    //   +3: step count
+    //   +4..: steps [keycode, hold_ms(BE16), delay_ms(BE16)], zero-padded up to max_steps
+    //         so shortened macros never replay stale trailing steps (#51).
+    //         On Cyclone 2 (30 steps max), step 29 omits trailing delay_ms so total length is
+    //         exact 152 bytes (4 + 29*5 + 3) and never overlaps R4's turbo bytes at 0x014F.
     for m in &p.macros {
         if let Some((base, max_steps)) = paddle_macro_block_addr(model, &m.slot_name) {
             let count = m.steps.len().min(max_steps);
             let active = m.enabled && count > 0;
-            let mut block = Vec::with_capacity(4 + count * 5);
-            // Offset +0x05 inside 0xA9/0x9F paddle block:
-            // +0x05: macro enable (0/1)
-            // +0x06: hold_to_trigger / loop flags
-            // +0x07: loop_ms / 100
-            // +0x08: step count
-            // +0x09..: 5 bytes per step [keycode, hold_ms_hi, hold_ms_lo, delay_ms_hi, delay_ms_lo]
-            block.push(u8::from(active));
-            let flags = u8::from(m.hold_to_trigger) | (u8::from(m.loop_enabled) << 1);
-            block.push(flags);
-            block.push(((m.loop_ms / 100).min(255)) as u8);
-            block.push(count as u8);
-            for st in m.steps.iter().take(count) {
-                let hold = st.hold_ms.clamp(10, 10_000);
-                let delay = st.delay_ms.min(10_000);
-                block.push(st.key);
-                block.push((hold >> 8) as u8);
-                block.push((hold & 0xFF) as u8);
-                block.push((delay >> 8) as u8);
-                block.push((delay & 0xFF) as u8);
+            let is_cyclone = model == ControllerModelId::GamesirCyclone2;
+            let step_bytes = if is_cyclone {
+                (max_steps - 1) * 5 + 3
+            } else {
+                max_steps * 5
+            };
+            let mut block = Vec::with_capacity(4 + step_bytes);
+            let status = u8::from(active)
+                | (if active && m.hold_to_trigger { 0x02 } else { 0 })
+                | (if active && m.loop_enabled { 0x04 } else { 0 });
+            block.push(status);
+            block.push((m.loop_ms >> 8) as u8);
+            block.push((m.loop_ms & 0xFF) as u8);
+            block.push(if active { count as u8 } else { 0 });
+            for i in 0..max_steps {
+                let omit_delay = is_cyclone && i + 1 == max_steps;
+                if active && i < count {
+                    let st = m.steps[i];
+                    let hold = st.hold_ms.clamp(10, 10_000);
+                    let delay = st.delay_ms.min(10_000);
+                    block.push(st.key);
+                    block.push((hold >> 8) as u8);
+                    block.push((hold & 0xFF) as u8);
+                    if !omit_delay {
+                        block.push((delay >> 8) as u8);
+                        block.push((delay & 0xFF) as u8);
+                    }
+                } else {
+                    block.extend_from_slice(if omit_delay { &[0, 0, 0] } else { &[0, 0, 0, 0, 0] });
+                }
             }
             writes.push(GameSirRegWrite {
                 bank,
@@ -2219,35 +2404,45 @@ pub fn decode_gamesir_profile_for_model(
         ((v + 5) / 10).min(100) as u8
     };
 
-    // Decode 16 standard button slots (same 7-byte header layout at 0x0042..0x00B1)
+    // Decode 16 standard button slots: 7-byte layout [turbo_on @ addr-2, turbo_speed @ addr-1,
+    // map_on @ addr, key1..3 @ addr+1..3, toggle @ addr+4]
     let btn_addrs: [usize; 16] = [
         0x0042, 0x0049, 0x0050, 0x0057, 0x005E, 0x0065, 0x006C, 0x0073, 0x007A, 0x0081, 0x0088,
         0x008F, 0x0096, 0x009D, 0x00A4, 0x00AB,
     ];
     for (idx, addr) in btn_addrs.into_iter().enumerate() {
         prof.buttons[idx] = GameSirKeyMapping {
+            turbo_enabled: (raw[addr - 2] & 1) != 0,
+            turbo_speed: raw[addr - 1].min(30),
             map_enabled: (raw[addr] & 1) != 0,
             map_to: [raw[addr + 1], raw[addr + 2], raw[addr + 3]],
-            turbo_enabled: (raw[addr + 4] & 1) != 0,
-            turbo_speed: raw[addr + 5].min(30),
-            toggle: (raw[addr + 6] & 1) != 0,
+            toggle: (raw[addr + 4] & 1) != 0,
         };
     }
 
     // Decode L4 (0x00B2) and R4 (0x015B) back-button remap + macro headers
-    let decode_paddle = |base: usize| -> GameSirBackButton {
+    // Factory unmapped 8K/Tarantula paddles store [0x01, self_code] (L4 = 0x11, R4 = 0x12).
+    let decode_paddle = |base: usize, self_code: u8| -> GameSirBackButton {
+        let is_factory_self =
+            (raw[base] & 1) != 0 && raw[base + 1] == self_code && raw[base + 2] == 0 && raw[base + 3] == 0;
         let mapping = GameSirKeyMapping {
-            map_enabled: (raw[base] & 1) != 0,
-            map_to: [raw[base + 1], raw[base + 2], raw[base + 3]],
+            map_enabled: (raw[base] & 1) != 0 && !is_factory_self,
+            map_to: if is_factory_self {
+                [0, 0, 0]
+            } else {
+                [raw[base + 1], raw[base + 2], raw[base + 3]]
+            },
             turbo_enabled: false,
             turbo_speed: 0,
             toggle: (raw[base + 4] & 1) != 0,
         };
         let m_base = base + 5;
-        let enabled = (raw[m_base] & 1) != 0;
-        let flags = raw[m_base + 1];
-        let loop_ms = u16::from(raw[m_base + 2]) * 100;
-        let count = usize::from(raw[m_base + 3]).min(30);
+        let status = raw[m_base];
+        let enabled = (status & 1) != 0;
+        let hold_to_trigger = (status & 2) != 0;
+        let loop_enabled = (status & 4) != 0;
+        let loop_ms = u16::from_be_bytes([raw[m_base + 1], raw[m_base + 2]]);
+        let count = usize::from(raw[m_base + 3]).min(32);
         let mut steps = Vec::with_capacity(count);
         for i in 0..count {
             let s_off = m_base + 4 + i * 5;
@@ -2263,20 +2458,21 @@ pub fn decode_gamesir_profile_for_model(
             mapping,
             macro_cfg: GameSirMacro {
                 enabled,
-                hold_to_trigger: (flags & 1) != 0,
-                loop_enabled: (flags & 2) != 0,
+                hold_to_trigger,
+                loop_enabled,
                 loop_ms,
                 steps,
             },
         }
     };
-    prof.l4 = decode_paddle(0x00B2);
-    prof.r4 = decode_paddle(0x015B);
+    prof.l4 = decode_paddle(0x00B2, 0x11);
+    prof.r4 = decode_paddle(0x015B, 0x12);
 
-    // Decode LT @ 0x0357 + shift and RT @ +0x20 (16-bit BE x10 deadzones, hair trigger, 3-pt curve)
+    // Decode LT @ 0x0357 + shift and RT @ +0x20 (16-bit BE x10 deadzones, hair trigger, 3-pt padded curve)
     let decode_trig_8k = |base: usize| -> GameSirTriggerConfig {
         let hair_status = raw[base + 0x0D];
         let c_off = base + 0x11;
+        let curve_type = raw[c_off];
         GameSirTriggerConfig {
             mapping: GameSirKeyMapping::default(),
             deadzone: GameSirDeadzone {
@@ -2293,14 +2489,14 @@ pub fn decode_gamesir_profile_for_model(
                 end: raw[base + 0x0F].clamp(1, 100),
             },
             curve: GameSirCurve {
-                enabled: (raw[c_off] & 1) != 0,
-                curve_type: raw[c_off + 1],
-                curvature: 50,
+                enabled: curve_type != 0,
+                curve_type,
+                curvature: raw[c_off + 1].min(100),
                 points: [
-                    [raw[c_off + 2], raw[c_off + 3]],
+                    [0, 0],
                     [raw[c_off + 4], raw[c_off + 5]],
                     [raw[c_off + 6], raw[c_off + 7]],
-                    [210, 210],
+                    [raw[c_off + 8], raw[c_off + 9]],
                     [255, 255],
                 ],
             },
@@ -2309,9 +2505,10 @@ pub fn decode_gamesir_profile_for_model(
     prof.lt = decode_trig_8k(0x0357 + shift);
     prof.rt = decode_trig_8k(0x0377 + shift);
 
-    // Decode LS @ 0x0395 + shift and RS @ +0x24 (raw mode, 16-bit BE x10 DZ, full 5-pt curve)
+    // Decode LS @ 0x0395 + shift and RS @ +0x24 (raw mode, 16-bit BE x10 DZ, 12-byte 5-pt stick curve)
     let decode_stick_8k = |base: usize, output: u8| -> GameSirStickConfig {
         let c_off = base + 0x0B; // 0x03A0 when base == 0x0395
+        let curve_type = raw[c_off];
         GameSirStickConfig {
             enabled: true,
             square: raw[base] & 1,
@@ -2323,9 +2520,9 @@ pub fn decode_gamesir_profile_for_model(
                 anti_end: read_be16_pct(base + 8),
             },
             curve: GameSirCurve {
-                enabled: (raw[c_off] & 1) != 0,
-                curve_type: raw[c_off + 1],
-                curvature: 50,
+                enabled: curve_type != 0,
+                curve_type,
+                curvature: raw[c_off + 1].min(100),
                 points: [
                     [raw[c_off + 2], raw[c_off + 3]],
                     [raw[c_off + 4], raw[c_off + 5]],
@@ -2425,6 +2622,7 @@ mod tests {
             switch_abxy_swap: true,
             remaps: vec![("A".into(), [10, 0, 0]), ("R4".into(), [9, 10, 0])],
             turbo_hz: vec![("A".into(), 15)],
+            continuous_trigger: vec![("A".into(), true)],
             macros: vec![
                 GameSirPaddleMacroWrite {
                     slot_name: "L4".into(),
@@ -2478,6 +2676,19 @@ mod tests {
     }
 
     #[test]
+    fn g7_pro_8k_shared_steps_use_the_selected_bank() {
+        let model = ControllerModelId::GamesirG7Pro8k;
+        let mut p = sample_full_payload(model);
+        for (bits, code) in [(8,4),(9,3),(10,2),(11,1),(12,0)] {
+            p.stick_resolution_shared = Some(bits);
+            let writes = compile_gamesir_register_writes(model, &p);
+            let hits: Vec<_> = writes.iter().filter(|w| w.addr == 0x0030).collect();
+            assert_eq!(hits.len(),1);
+            assert_eq!((hits[0].bank,hits[0].data.as_slice()),(2,&[code][..]));
+        }
+    }
+
+    #[test]
     fn compiles_exact_g7_pro_8k_high_rate_and_home_ring_registers() {
         let p = sample_full_payload(ControllerModelId::GamesirG7Pro8k);
         let ws = compile_gamesir_register_writes(ControllerModelId::GamesirG7Pro8k, &p);
@@ -2488,8 +2699,16 @@ mod tests {
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0397 && w.data[0..2] == [0x00, 0x23]));
         // 12-byte 5-point LS curve @ 0x03A0
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x03A0 && w.data.len() == 12));
-        // L5 macro @ 0x0204 + 5 = 0x0209
-        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0209 && w.data[0] == 1 && w.data[3] == 1));
+        // L5 macro @ 0x0204 + 5 = 0x0209: status = 0x03 (active | hold), loop_ms = 0, count = 1, zero-padded to 31 steps (4 + 31*5 = 159 bytes)
+        assert!(ws.iter().any(|w| w.bank == 2
+            && w.addr == 0x0209
+            && w.data.len() == 4 + 31 * 5
+            && w.data[0] == 0x03
+            && w.data[3] == 1
+            && w.data[9..].iter().all(|&b| b == 0)));
+        // Turbo A @ 0x007A - 2 = 0x0078 (NOT 0x007E which is Continuous Trigger!)
+        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0078 && w.data == [1, 15]));
+        assert!(ws.iter().all(|w| w.addr != 0x007E));
         // Aim gyro @ 0x03DC
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x03DC && w.data[0] == 1));
         // Home Ring Bank 0x20 @ 0x000C (16 bytes) & Dock @ 0x00A0 (4 bytes)
@@ -2504,8 +2723,13 @@ mod tests {
         // Shifted +0x34D: LS DZ @ 0x0397 + 0x34D = 0x06E4, Aim gyro @ 0x03DC + 0x34D = 0x0729
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x06E4 && w.data[0..2] == [0x00, 0x23]));
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0729 && w.data[0] == 1));
-        // T3 macro @ 0x05FA + 5 = 0x05FF
-        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x05FF && w.data[0] == 1));
+        // T3 macro @ 0x05FA + 5 = 0x05FF: status = 0x05 (active | loop), loop_ms = 200 BE16 (0x00C8), count = 1, zero-padded to 32 steps
+        assert!(ws.iter().any(|w| w.bank == 2
+            && w.addr == 0x05FF
+            && w.data.len() == 4 + 32 * 5
+            && w.data[0] == 0x05
+            && w.data[1..3] == [0x00, 0xC8]
+            && w.data[3] == 1));
         // ZERO Bank 0x20 RGB writes!
         assert!(ws.iter().all(|w| w.bank != 0x20));
     }
@@ -2536,16 +2760,20 @@ mod tests {
         let mut p = sample_full_payload(ControllerModelId::GamesirCyclone2);
         p.polling_hz = 1000;
         let ws = compile_gamesir_register_writes(ControllerModelId::GamesirCyclone2, &p);
-        // 1000 Hz poll @ 0x002E = code 2
-        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x002E && w.data == [2]));
+        // Fun_Data @ 0x002B..=0x002E: [dpad_lock=1, xinput_swap=0, switch_swap=1, rate=2 (1000 Hz)] (NOT 0x0033!)
+        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x002B && w.data == [1, 0, 1, 2]));
+        assert!(ws.iter().all(|w| w.addr != 0x0033));
+        // Turbo A @ 0x0078 = [1, 15], Continuous Trigger A @ 0x007E = [1]
+        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0078 && w.data == [1, 15]));
+        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x007E && w.data == [1]));
         // 8-bit LT deadzone @ 0x01F1 (5%, 95%, 0%, 100%) & 10-byte 3-pt curve @ 0x01FE
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x01F1 && w.data == [5, 95, 0, 100]));
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x01FE && w.data.len() == 10));
         // 8-bit LS deadzone @ 0x0229 (3.5% -> rounded 4%) & 10-byte 3-pt curve @ 0x022E
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0229 && w.data[0] == 4));
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x022E && w.data.len() == 10));
-        // L4 macro @ 0x00B2 + 5 = 0x00B7 (L5 & T3 ignored on Cyclone 2)
-        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x00B7 && w.data[0] == 1));
+        // L4 macro @ 0x00B2 + 5 = 0x00B7 (exact 152 bytes = 4 + 29*5 + 3, never overlaps R4 @ 0x014F)
+        assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x00B7 && w.data[0] == 1 && w.data.len() == 152));
         assert!(ws.iter().all(|w| w.addr != 0x0209 && w.addr != 0x05FF));
         // Aim gyro @ 0x0266
         assert!(ws.iter().any(|w| w.bank == 2 && w.addr == 0x0266 && w.data[0] == 1));
@@ -2574,9 +2802,41 @@ mod tests {
             ControllerModelId::GamesirTarantulaPro8k
         );
         assert_eq!(
+            gamesir_device_from_vid_pid(GAMESIR_VID, 0x10FF).unwrap().model_id,
+            ControllerModelId::GamesirTarantulaPro8k
+        );
+        assert_eq!(
             gamesir_device_from_vid_pid(GAMESIR_VID, 0x1010).unwrap().model_id,
             ControllerModelId::GamesirG7Se
         );
+        // Shared PID disambiguation: 0x0575 ("Gamepad" = G7 Pro 8K idle dongle; "GameSir-Cyclone 2" = Cyclone 2)
+        assert_eq!(
+            gamesir_device_from_vid_pid_and_name(GAMESIR_VID, 0x0575, Some("Gamepad"))
+                .unwrap()
+                .model_id,
+            ControllerModelId::GamesirG7Pro8k
+        );
+        assert_eq!(
+            gamesir_device_from_vid_pid_and_name(GAMESIR_VID, 0x0575, Some("GameSir-Cyclone 2"))
+                .unwrap()
+                .model_id,
+            ControllerModelId::GamesirCyclone2
+        );
+        // Shared PID 0x1004: must reject T4 Kaleid, accept G7 Pro
+        assert!(
+            gamesir_device_from_vid_pid_and_name(GAMESIR_VID, 0x1004, Some("GameSir-T4k")).is_none()
+        );
+        assert_eq!(
+            gamesir_device_from_vid_pid_and_name(GAMESIR_VID, 0x1004, Some("GameSir-G7 Pro"))
+                .unwrap()
+                .model_id,
+            ControllerModelId::GamesirG7Pro
+        );
+        // Non-config fallback PIDs must NOT advertise 0xFFF0 config writes
+        assert!(!gamesir_pid_supports_fff0_config(0x103C));
+        assert!(!gamesir_pid_supports_fff0_config(0x10B8));
+        assert!(gamesir_pid_supports_fff0_config(0x103D));
+        assert!(gamesir_pid_supports_fff0_config(0x10FF));
     }
 
     #[test]
@@ -2653,6 +2913,16 @@ mod tests {
             assert_eq!(dec.lt.deadzone.start, 5);
             assert_eq!(dec.lt.deadzone.end, 95);
             assert!(dec.lt.hair_trigger.enabled);
+            assert_eq!(dec.lt.curve.curve_type, 3);
+            assert_eq!(dec.lt.curve.curvature, 100);
+            assert_eq!(dec.lt.curve.points[1], [40, 50]);
+            assert_eq!(dec.left_stick.curve.curve_type, 3);
+            assert_eq!(dec.left_stick.curve.curvature, 100);
+            assert_eq!(dec.left_stick.curve.points[0], [40, 20]);
+            assert!(dec.buttons[8].turbo_enabled);
+            assert_eq!(dec.buttons[8].turbo_speed, 15);
+            assert!(dec.l4.macro_cfg.enabled);
+            assert_eq!(dec.l4.macro_cfg.steps.len(), 1);
             assert_eq!(dec.gyro_aim.activation, 1);
             assert_eq!(dec.gyro_aim.map.mouse_dpi, 65);
         }
@@ -2718,5 +2988,68 @@ mod tests {
         g7p[32] = 1;
         g7p[33] = 67;
         assert_eq!(parse_gamesir_g7pro_battery_report(&g7p), Some((67, true)));
+    }
+
+    #[test]
+    fn verified_gamesir_keyboard_mouse_and_extra_button_keycodes() {
+        assert_eq!(gamesir_keycode_from_label("Esc"), 0x32);
+        assert_eq!(gamesir_keycode_from_label("Tab"), 0x4D);
+        assert_eq!(gamesir_keycode_from_label("W"), 0x4F);
+        assert_eq!(gamesir_keycode_from_label("Key A"), 0x5C);
+        assert_eq!(gamesir_keycode_from_label("S"), 0x5D);
+        assert_eq!(gamesir_keycode_from_label("D"), 0x5E);
+        assert_eq!(gamesir_keycode_from_label("Space"), 0x77);
+        assert_eq!(gamesir_keycode_from_label("LShift"), 0x68);
+        assert_eq!(gamesir_keycode_from_label("LCtrl"), 0x74);
+        assert_eq!(gamesir_keycode_from_label("LAlt"), 0x76);
+        assert_eq!(gamesir_keycode_from_label("Mouse Left"), 0xC8);
+        assert_eq!(gamesir_keycode_from_label("Mouse Middle"), 0xC9);
+        assert_eq!(gamesir_keycode_from_label("Mouse Right"), 0xCA);
+        assert_eq!(gamesir_keycode_from_label("Mouse 4"), 0xCB);
+        assert_eq!(gamesir_keycode_from_label("Mouse 5"), 0xCC);
+        assert_eq!(gamesir_keycode_from_label("Scroll Up"), 0xCD);
+        assert_eq!(gamesir_keycode_from_label("Scroll Down"), 0xCE);
+        assert_eq!(gamesir_keycode_from_label("L5"), 0x1F);
+        assert_eq!(gamesir_keycode_from_label("R5"), 0x20);
+        assert_eq!(gamesir_keycode_from_label("T3"), 0x25);
+    }
+
+    #[test]
+    fn cyclone2_compiled_writes_match_680_byte_profile_offsets_without_overlap() {
+        let mut p = sample_full_payload(ControllerModelId::GamesirCyclone2);
+        p.polling_hz = 1000;
+        p.macros = vec![GameSirPaddleMacroWrite {
+            slot_name: "L4".into(),
+            enabled: true,
+            hold_to_trigger: true,
+            loop_enabled: true,
+            loop_ms: 350,
+            steps: vec![GameSirMacroStep { key: 9, hold_ms: 50, delay_ms: 40 }; 30],
+        }];
+        let ws = compile_gamesir_register_writes(ControllerModelId::GamesirCyclone2, &p);
+        let mut raw = vec![0u8; GAMESIR_GAME_PROFILE_SIZE];
+        for w in ws {
+            if w.bank == p.bank {
+                let s = usize::from(w.addr);
+                raw[s..s + w.data.len()].copy_from_slice(&w.data);
+            }
+        }
+        let dec = decode_gamesir_game_profile(&raw).expect("decode Cyclone 2 bank");
+        assert!(dec.fun.dpad_diagonal_lock);
+        assert!(!dec.fun.xinput_abxy_swap);
+        assert!(dec.fun.switch_abxy_swap);
+        assert_eq!(gamesir_report_rate_hz(dec.fun.report_rate), 1000);
+        assert!(dec.buttons[8].turbo_enabled);
+        assert_eq!(dec.buttons[8].turbo_speed, 15);
+        assert!(dec.buttons[8].toggle);
+        assert!(!dec.buttons[9].turbo_enabled); // B must NOT be corrupted by A's turbo!
+        assert!(dec.l4.macro_cfg.enabled);
+        assert!(dec.l4.macro_cfg.hold_to_trigger);
+        assert!(dec.l4.macro_cfg.loop_enabled);
+        assert_eq!(dec.l4.macro_cfg.loop_ms, 350);
+        assert_eq!(dec.l4.macro_cfg.steps.len(), 30);
+        // R4 turbo bytes at 0x014F..0x0151 must remain untouched by 30-step L4 macro!
+        assert!(!dec.r4.mapping.turbo_enabled);
+        assert_eq!(dec.r4.mapping.turbo_speed, 0);
     }
 }

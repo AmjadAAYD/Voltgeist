@@ -63,11 +63,8 @@ export function readWebGamepad(slotIndex: number): LiveGamepadState | null {
   const pads = navigator.getGamepads();
   if (!pads) return null;
   const preferred = pads[Math.max(0, slotIndex - 1)];
-  const pad =
-    preferred && preferred.connected
-      ? preferred
-      : Array.from(pads).find((p) => p && p.connected) ?? null;
-  if (!pad) return null;
+  const pad = preferred;
+  if (!pad?.connected || pad.id?.includes("Voltgeist Virtual Gamepad")) return null;
 
   const pressedButtons: string[] = [];
   for (const [idx, name] of WEB_BUTTON_NAMES) {
@@ -113,7 +110,7 @@ function fromXInput(snap: XInputSnapshot): LiveGamepadState {
 }
 
 /**
- * Streams real-time physical gamepad telemetry from native Tauri XInput (with Web Gamepad API fallback)
+ * Streams real-time physical gamepad telemetry from native Tauri XInput (Web Gamepad API in the browser preview)
  * so Studio scopes, stick vectors, trigger gauges, macro recording, and diagnostics respond live.
  */
 export function useLiveGamepad(slotIndex = 1, active = true, intervalMs = 45): LiveGamepadState {
@@ -137,12 +134,7 @@ export function useLiveGamepad(slotIndex = 1, active = true, intervalMs = 45): L
         if (tauri) {
           const snap = await backend.pollXinputState(slotIndex);
           if (cancelled) return;
-          if (snap.connected) {
-            next = fromXInput(snap);
-          } else {
-            const web = readWebGamepad(slotIndex);
-            next = web ?? fromXInput(snap);
-          }
+          next = snap.slot_index === slotIndex ? fromXInput(snap) : EMPTY_STATE;
         } else {
           const web = readWebGamepad(slotIndex);
           if (cancelled) return;
@@ -168,7 +160,7 @@ export function useLiveGamepad(slotIndex = 1, active = true, intervalMs = 45): L
           return next;
         });
       } catch {
-        // Keep previous sample if polling briefly fails
+        if (!cancelled) setState(EMPTY_STATE);
       } finally {
         inFlightRef.current = false;
       }
@@ -185,5 +177,5 @@ export function useLiveGamepad(slotIndex = 1, active = true, intervalMs = 45): L
     };
   }, [slotIndex, active, intervalMs]);
 
-  return state;
+  return active && state.slotIndex === slotIndex ? state : EMPTY_STATE;
 }

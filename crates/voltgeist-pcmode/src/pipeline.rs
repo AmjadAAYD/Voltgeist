@@ -102,6 +102,12 @@ pub struct PcModeConfig {
     pub socd_mode: SocdMode,
     pub auto_profile_switch: bool,
     pub hide_physical_pad: bool,
+    #[serde(default = "default_true")]
+    pub linux_rumble: bool,
+    #[serde(default)]
+    pub g7_output_bits: Option<u8>,
+    #[serde(skip)]
+    pub x01_slot: Option<u8>,
     pub gyro_to_mouse: bool,
     pub gyro_activation: GyroActivation,
     pub gyro_sensitivity_pct: u8,
@@ -221,6 +227,9 @@ impl Default for PcModeConfig {
             socd_mode: SocdMode::LastInputPriority,
             auto_profile_switch: true,
             hide_physical_pad: true,
+            linux_rumble: true,
+            g7_output_bits: None,
+            x01_slot: None,
             gyro_to_mouse: false,
             gyro_activation: GyroActivation::LtHold,
             gyro_sensitivity_pct: 55,
@@ -538,19 +547,19 @@ pub fn probe_driver_environment() -> ViGEmDriverProbe {
         let uinput_exists = Path::new("/dev/uinput").exists();
         let uinput_writable = uinput_exists
             && OpenOptions::new().write(true).open("/dev/uinput").is_ok();
-        let udev_installed = Path::new("/etc/udev/rules.d/99-voltgeist-controllers.rules").exists();
+        let udev_installed = Path::new("/etc/udev/rules.d/70-voltgeist-controllers.rules").exists();
         let summary = if uinput_writable && udev_installed {
-            "Linux uinput + udev rules ready · 1 ms Virtual Poll".into()
+            "Linux uinput access and controller rules are ready.".into()
         } else if uinput_writable {
-            "Linux /dev/uinput ready · 1 ms Virtual Poll (udev rules optional)".into()
+            "Linux uinput is writable.".into()
         } else if uinput_exists {
             "Linux /dev/uinput present but needs user permission (install PC Mode udev rules)".into()
         } else {
-            "Linux uinput kernel module not loaded (run modprobe uinput or Linux PC Mode setup)".into()
+            "Linux /dev/uinput is missing. Enable the uinput module on the Linux host.".into()
         };
         ViGEmDriverProbe {
             vigembus_installed: uinput_writable,
-            hidhide_installed: udev_installed,
+            hidhide_installed: false,
             estimated_latency_ms: 1.0,
             summary,
         }
@@ -855,17 +864,17 @@ impl PcModeEngine {
 
     pub fn status_report(&self) -> PcModeStatusReport {
         let probe = probe_driver_environment();
-        let target_label = match self.config.virtual_target {
+        let target_label = if cfg!(target_os="linux") { "Voltgeist Virtual Gamepad" } else { match self.config.virtual_target {
             VirtualTarget::Xbox360 => "Virtual Xbox 360",
             VirtualTarget::DualSense => "Virtual Standard HID",
             VirtualTarget::XInputStandard => "Virtual XInput Standard",
-        };
+        }};
         let route_summary = if self.config.enabled && self.config.mouse_enabled {
             format!("PC Mode + Mouse Live -> {target_label} ({})", probe.summary)
         } else if self.config.enabled {
             format!("Physical Pad -> Voltgeist -> {target_label} ({})", probe.summary)
         } else if self.config.mouse_enabled {
-            format!("Mouse Mode Active ({} stick) · SendInput Live", self.config.pointer_stick)
+            format!("Mouse Mode ({} stick) · {}", self.config.pointer_stick, if cfg!(target_os="linux") {"Linux desktop input"}else{"SendInput"})
         } else {
             format!("Standby · {}", probe.summary)
         };

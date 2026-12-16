@@ -2,10 +2,10 @@ import { motion } from "framer-motion";
 import { backend } from "../bridge";
 import { playCue } from "../audio";
 
-export const SUPPORT_KOFI_URL = "https://ko-fi.com/x20ctl";
-export const SUPPORT_REFERRAL_URL = "https://www.easysmx.com/?ref=X20CTL";
-export const GITHUB_REPO_URL = "https://github.com/AmjadAAYD/Voltgeist";
-export const GITHUB_ISSUES_URL = "https://github.com/AmjadAAYD/Voltgeist/issues/new";
+export const VOLTGEIST_HOME = "https://voltgeist.app/";
+export const EASYSMX_HOME = "https://www.easysmx.com/";
+export const GITHUB_REPO_URL = "https://github.com/AmjadAAYD/voltgeist";
+export const GITHUB_ISSUES_URL = "https://github.com/AmjadAAYD/voltgeist/issues/new";
 
 interface SupportPopoverProps {
   onClose: () => void;
@@ -42,7 +42,7 @@ export function SupportPopover({ onClose, style }: SupportPopoverProps) {
       <button
         type="button"
         data-testid="support-kofi-btn"
-        onClick={() => openLink(SUPPORT_KOFI_URL)}
+        onClick={() => openLink(VOLTGEIST_HOME)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -81,7 +81,7 @@ export function SupportPopover({ onClose, style }: SupportPopoverProps) {
         </div>
         <div>
           <div style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF" }}>
-            Buy Me a Coffee (Ko-fi)
+            Voltgeist website
           </div>
           <div style={{ fontSize: 12.5, color: "#9BB0CC", marginTop: 2 }}>
             Support Voltgeist development
@@ -100,7 +100,7 @@ export function SupportPopover({ onClose, style }: SupportPopoverProps) {
       <button
         type="button"
         data-testid="support-referral-btn"
-        onClick={() => openLink(SUPPORT_REFERRAL_URL)}
+        onClick={() => openLink(EASYSMX_HOME)}
         style={{
           display: "flex",
           alignItems: "center",
@@ -149,10 +149,10 @@ export function SupportPopover({ onClose, style }: SupportPopoverProps) {
         </div>
         <div>
           <div style={{ fontSize: 15, fontWeight: 700, color: "#FFFFFF" }}>
-            Use My EasySMX Referral (10% Off)
+            EasySMX store
           </div>
           <div style={{ fontSize: 12.5, color: "#9BB0CC", marginTop: 2 }}>
-            Get 10% off controllers while supporting us
+            Browse official EasySMX controllers.
           </div>
         </div>
       </button>

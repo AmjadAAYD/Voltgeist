@@ -71,7 +71,7 @@ export function HandleClaimPromptModal({
       return;
     }
     if (clean.length < 3 || !/^[a-zA-Z0-9_.-]+$/.test(clean)) {
-      setErrorMsg("Use 3 to 24 letters, numbers, underscores, hyphens, or dots.");
+      setErrorMsg("Use 3 to 20 letters, numbers, underscores, hyphens, or dots.");
       return;
     }
     setBusy(true);
@@ -196,7 +196,7 @@ export function HandleClaimPromptModal({
                 }
               }}
               placeholder="your_gamertag"
-              maxLength={24}
+              maxLength={20}
               style={{
                 flex: 1,
                 height: 38,

@@ -1,3 +1,10 @@
+import {drawTemplate} from "../../lib/screenPreview";
+import {LiveSurface} from "../../components/LiveController";
+import {liveScreen} from "../../components/LiveController";
+import { SendScreen } from "./SendScreen"
+import {videoToScreen} from "../../lib/videoToScreen"
+import {ChevronUp as Rise, ChevronDown as Fall, Copy as Clone, Trash2 as Remove, RotateCw as Flip, ArrowLeft as Back, ArrowRight as Forward, ArrowUpRight as Open, Plus as Add, Play as Start, Pause as Stop} from "lucide-react";
+import {Track, Pick, Turn, Strip, Scene, Still} from "./StudioControls";
 import { useEffect, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -13,7 +20,7 @@ import { EcoLockOverlay } from "../../components/EcoLockOverlay";
 import { HorizonMiniGuide } from "../../components/HorizonMiniGuide";
 import { KineticAcousticOrb } from "../../components/KineticAcousticOrb";
 import { PhysicalControllerOverlay } from "../../components/PhysicalControllerOverlay";
-import { RgbStripsCanvas } from "../../components/RgbStripsCanvas";
+
 import { useLiveGamepad } from "../../hooks/useLiveGamepad";
 import { useFocusModeLock } from "../../lib/focusMode";
 import {
@@ -482,7 +489,7 @@ export function PS5MacrosView({ slot, config, onChange }: SharedProps) {
 
   // Shared Down + Held-Duration + Up recorder used by BOTH keyboard and live XInput gamepad!
   function handleRecordDown(label: string) {
-    if (downTimesRef.current.has(label)) return;
+    if (downTimesRef.current.has(label)||steps.length+2*downTimesRef.current.size+(lastEventTimeRef.current>0?4:3)>(isPcModeTarget?64:maxStepBudget))return;
     const now = performance.now();
     const seg = settings.playbackMode === "Segmented" ? activeSegment : undefined;
     const track: MacroStep["track"] = label === "LT" || label === "RT" ? "Triggers" : "Buttons";
@@ -576,8 +583,8 @@ export function PS5MacrosView({ slot, config, onChange }: SharedProps) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      if (e.key === "Escape") {
+      if (e.repeat) return; e.preventDefault();
+      if (e.key === "Escape") { [...downTimesRef.current.keys()].forEach(handleRecordUp);
         setRecording(false);
         return;
       }
@@ -595,7 +602,7 @@ export function PS5MacrosView({ slot, config, onChange }: SharedProps) {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [recording, selectedSlot, useStandardDelay, standardDelayMs, settings.playbackMode, activeSegment]);
+  }, [recording,steps.length,selectedSlot, useStandardDelay, standardDelayMs, settings.playbackMode, activeSegment]);
 
   // Live physical controller button Down/Up recorder via useLiveGamepad (Tauri XInput + Web Gamepad)
   useEffect(() => {
@@ -648,7 +655,46 @@ export function PS5MacrosView({ slot, config, onChange }: SharedProps) {
   const totalMs = visibleSteps.reduce((acc, s) => acc + (s.durationMs || 0), 0);
   const usedPct = Math.min(100, Math.round((steps.length / 64) * 100));
 
-  return (
+const [expandedSequence,toggleSequence]=useState(false)
+const limit=isPcModeTarget?64:maxStepBudget
+const [past,history]=useState<{steps:MacroStep[],settings:MacroSlotSettings,activeSegment:typeof activeSegment,page:number}[]>([]),[page,setPage]=useState(0)
+useEffect(()=>{if(!recording)return;const blur=()=>{[...downTimesRef.current.keys()].forEach(handleRecordUp);setRecording(false)};window.addEventListener("blur",blur);return()=>window.removeEventListener("blur",blur)},[recording])
+const [playing,play]=useState(false)
+const segmented=settings.playbackMode==='Segmented', per=4
+const canEdit=!recording&&!playing
+const save=()=>{history(old=>[...old.slice(-23),{steps,settings,activeSegment,page}]);setStatusNote(null)}
+const slotTo=(k:MacroSlotId)=>{if(canEdit){history([]);setPage(0);setActiveSegment('press');setStatusNote(null);onChange(prev=>({...prev,selectedMacroSlot:k}))}}
+const groups:{list:MacroStep[],wait:MacroStep|null,ms:number,start:number,key:string,pair:boolean}[]=[]
+let total=0
+for(let i=0;i<visibleSteps.length;){
+ const a=visibleSteps[i],w=visibleSteps[i+1],z=visibleSteps[i+2]
+ const pair=a.eventKind==='down'&&w?.eventKind==='pause'&&z?.eventKind==='up'&&a.action===z.action
+ const list=visibleSteps.slice(i,i+(pair?3:1)),wait=pair?w:a.eventKind==='pause'?a:null
+ const ms=wait?.pauseMs??wait?.durationMs??0
+ groups.push({list,wait,ms,start:total,key:pair?a.action:wait?'Pause':a.action+(a.eventKind==='down'?' ↓':' ↑'),pair})
+ total+=ms;i+=list.length
+}
+const pages=Math.max(1,Math.ceil(groups.length/per)), pg=Math.min(page,pages-1)
+const rewrite=(arr:{list:MacroStep[]}[])=>{save();setSteps([...(segmented?steps.filter(s=>(s.segment??'press')!==activeSegment):[]),...arr.flatMap(g=>g.list)])}
+function changeRow(i:number,op:number|string){
+ const arr=groups.slice(),g=arr[i]
+ if(op==='delete')arr.splice(i,1)
+ else if(op==='copy')arr.splice(i+1,0,{...g,list:g.list.map(s=>({...s,id:makeStepId('dup')}))})
+ else if(typeof op==='number'){arr.splice(i,1);arr.splice(i+op,0,g)}
+ else arr[i]={...g,list:g.list.map(s=>s===g.wait?{...s,action:op+' Hold'}:{...s,track:/^[LR]T$/.test(op)?'Triggers':'Buttons',action:op})}
+ rewrite(arr);setPage(Math.floor((i+(op==='copy'?1:typeof op==='number'?op:0))/per))
+}
+useEffect(()=>{if(recording)setPage(pages-1)},[recording,pages])
+useEffect(()=>{
+ if(!playing){setPlayheadIdx(null);return}
+ let i=0,t:ReturnType<typeof setTimeout>
+ const advance=()=>{if(i>=groups.length){play(false);return}setPage(Math.floor(i/per));setPlayheadIdx(i);t=setTimeout(advance,Math.max(85,groups[i++].ms/settings.speed))}
+ advance();return()=>clearTimeout(t)
+},[playing])
+const record=()=>{if(recording){[...downTimesRef.current.keys()].forEach(handleRecordUp);setRecording(false)}else{save();setRecording(true)}}
+const add=(k:string)=>{save();addStepPair(k);setPage(Math.floor(groups.length/per))}
+const selector=<Strip items={availableSlots.map(id=>({id,label:slotDisplayLabel(id)}))} value={selectedSlot} choose={slotTo}/>
+if(expandedSequence)return <div className="vDeep"><button className="vBack" disabled={recording} onClick={()=>toggleSequence(false)}><Back/>Back to sequence</button>
     <div data-testid="macros-workbench" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Spatial Header + Paddle Picker + Record CTA */}
       <header
@@ -1329,8 +1375,45 @@ export function PS5MacrosView({ slot, config, onChange }: SharedProps) {
           </div>
         </div>
       </div>
-    </div>
-  );
+    </div></div>
+return <div className="sequence"  data-testid="macros-workbench" data-recording={recording}>
+<div className="seqMain">
+<div className="seqTop"><h1>Macro editor</h1>
+<button className="rec" aria-pressed={recording} disabled={playing||(!recording&&steps.length+3>limit)} onClick={record}><i/>{recording?'Stop recording':'Record'}</button>
+<button className="test" disabled={!groups.length||recording} onClick={()=>play(!playing)}>{playing?<Stop/>:<Start/>}{playing?'Stop':'Preview'}</button>
+<button disabled={!past.length||!canEdit} onClick={()=>{const last=past.at(-1)!;setSteps(last.steps);patchSettings(last.settings);setPage(last.page);setActiveSegment(last.activeSegment);history(past.slice(0,-1));setStatusNote(null)}}>Undo</button>
+<button disabled={!groups.length||!canEdit} onClick={()=>{rewrite([]);setPage(0)}}>Clear</button></div>
+<div className="seqLine"><strong>{slotDisplayLabel(selectedSlot)}　 /　 Sequence</strong><span aria-live="polite">{recording?'Recording　'+heldLabels.join(' + '):playing?'Previewing one pass':total+' ms'}　 ·　{steps.length} / {limit} events</span></div>
+<div className="seqRule">{groups.map((g,i)=><button key={g.list[0].id} disabled={!canEdit} aria-current={i===playheadIdx} title={g.key+' · '+g.ms+' ms'} style={{flex:Math.max(g.ms,32)}} onClick={()=>setPage(Math.floor(i/per))}>{g.key}</button>)}</div>
+<fieldset disabled={!canEdit} className="seqList">
+{!groups.length?<div className="seqEmpty"><b>Add a button below to begin</b><span>Set its hold time, insert a pause or record your inputs.</span></div>:groups.slice(pg*per,pg*per+per).map((g,j)=>{
+ const i=pg*per+j
+ return <div className="seqItem" key={g.list[0].id} aria-current={playheadIdx===i}>
+ <span>{('0'+(i+1)).slice(-2)}</span>
+ {g.pair?<select aria-label={'Input '+(i+1)} value={g.key} onChange={e=>changeRow(i,e.target.value)}>{[...new Set([...QUICK_MACRO_BUTTONS,g.key])].map(k=><option key={k}>{k}</option>)}</select>:<strong>{g.key}</strong>}
+ {g.wait?<label>{g.pair?'Hold':'Wait'}<input type="number" min="5" max="5000" key={g.wait.id+':'+g.ms} aria-label={'Duration '+(i+1)} defaultValue={g.ms} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur()}} onBlur={e=>{const n=e.target.valueAsNumber;if(Number.isFinite(n)&&n!==g.ms){save();updateStepDelay(g.wait!.id,n)}e.target.value=String(g.ms)}}/> ms</label>:<span>Key event</span>}
+ <div className="seqDuration"><i style={{width:Math.min(100,g.ms*100/Math.max(250,...groups.map(g=>g.ms)))+'%'}}/></div>
+ <div>{([['Move up',-1,i===0,<Rise/>],['Move down',1,i===groups.length-1,<Fall/>],['Duplicate','copy',steps.length+g.list.length>limit,<Clone/>],['Delete','delete',false,<Remove/>]] as const).map(([name,op,off,icon])=><button key={name} disabled={off} title={name} aria-label={name+' '+(i+1)} onClick={()=>changeRow(i,op)}>{icon}</button>)}</div>
+ </div>})}
+</fieldset>
+<div className="seqLine"><strong>Add input</strong>{pages>1&&<span><button disabled={!canEdit||!pg} onClick={()=>setPage(pg-1)}>Previous</button>　{pg+1} / {pages}　<button disabled={!canEdit||pg===pages-1} onClick={()=>setPage(pg+1)}>Next</button></span>}
+<select disabled={!canEdit} aria-label="Load template" value="" onChange={e=>{save();applyTemplate(POPULAR_MACRO_TEMPLATES[+e.target.value]);setPage(0)}}><option disabled value="">Load template</option>{POPULAR_MACRO_TEMPLATES.map((t,i)=><option value={i} key={i}>{t.name}</option>)}</select></div>
+<div className="seqKeys">{[...QUICK_MACRO_BUTTONS,'Pause'].map(k=><button key={k} disabled={!canEdit||steps.length+(k==='Pause'?1:3)>limit} onClick={()=>add(k)}>{k}</button>)}</div>
+<fieldset disabled={!canEdit} className="seqBottom"><Track name="Default hold" min={5} max={500} step={5} value={standardDelayMs} unit=" ms" set={setStandardDelayMs}/><Turn title="Fixed recording delay" on={useStandardDelay} toggle={()=>setUseStandardDelay(!useStandardDelay)}/></fieldset>
+</div>
+<fieldset disabled={!canEdit} className="seqSide">
+<div className="seqLine"><strong>{hasPhysicalPaddles?'Assign to paddle':'Software slot'}</strong><span>{slot.display_name}</span></div>
+{selector}
+{hasPhysicalPaddles&&<div className="miniPad"><PhysicalControllerOverlay modelId={slot.model_id} imageSrc={slot.rear_image_path} view="rear" mode="macros" allowedKeys={availableSlots} selectedKey={selectedSlot} onSelectKey={key=>{const found=availableSlots.find(k=>k===key);if(found)slotTo(found)}} maxHeight={500}/></div>}
+<Pick title="Playback" value={settings.playbackMode} choose={playbackMode=>{patchSettings({playbackMode});setPage(0)}} items={[...MACRO_TRIGGER_MODES.map(m=>({id:m.id,label:m.title})),{id:'Repeat N',label:'Repeat'}]}/>
+{segmented&&<Strip items={['press','hold','release']} value={activeSegment} choose={s=>{setActiveSegment(s);setPage(0)}}/>}
+{settings.playbackMode==='Repeat N'&&<Track name="Repetitions" min={1} max={20} value={settings.repeatCount} unit="×" set={repeatCount=>patchSettings({repeatCount})}/>}
+<Track name="Speed" min={.25} max={3} step={.05} unit="×" value={settings.speed} set={speed=>patchSettings({speed})}/>
+<Track name="Cooldown" max={500} step={10} unit=" ms" value={settings.cooldownMs} set={cooldownMs=>patchSettings({cooldownMs})}/>
+<Track name="Timing variation" max={45} unit=" ms" value={settings.humanJitterMs} set={humanJitterMs=>patchSettings({humanJitterMs})}/>
+<Turn title="Stop on release" on={settings.interruptOnRelease} toggle={()=>patchSettings({interruptOnRelease:!settings.interruptOnRelease})}/>
+<button className="vMore" disabled={!canEdit} onClick={()=>toggleSequence(true)}>Hardware read & event details <Open/></button></fieldset></div>
+;
 }
 
 const BUILTIN_HAPTIC_PATTERNS: { id: string; label: string; matrix: number[][] }[] = [
@@ -1488,7 +1571,9 @@ export function PS5HapticsView({
     rtPct: number,
     ms: number
   ) {
-    const scale = Math.max(0.2, vib.masterIntensity / 100);
+    if (vib.masterIntensity <= 0) return false;
+    const boostMul = Math.max(0.25, (vib.pcRumbleBoostPct || 100) / 100);
+    const scale = Math.max(0.35, (vib.masterIntensity / 100) * boostMul);
     const lg = Math.min(100, Math.round(lgPct * scale));
     const rg = Math.min(100, Math.round(rgPct * scale));
     const lt = Math.min(100, Math.round(ltPct * scale));
@@ -1614,7 +1699,9 @@ export function PS5HapticsView({
   const hasTriggerMotors = Boolean(slot.has_trigger_haptics);
   const motorNames = hasTriggerMotors ? ["L Grip", "R Grip", "L Trig", "R Trig"] : ["L Grip", "R Grip"];
 
-  return (
+
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="vibration-workbench" style={{ position: "relative", display: "flex", flexDirection: "column", gap: 13 }}>
       <EcoLockOverlay active={slot.eco_mode} featureName="Vibration & Haptics" onTurnOffEco={onToggleEco} variant="ps5" />
 
@@ -2134,8 +2221,19 @@ export function PS5HapticsView({
           </div>
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><EcoLockOverlay active={slot.eco_mode} featureName="vibration" onTurnOffEco={onToggleEco} variant="ps5" /><Scene tools={<> <div className="beat">{vib.patternMatrix.slice(0,hasTriggerMotors?4:2).map((row,i)=><div key={i}><span>{['Left grip','Right grip','LT','RT'][i]}</span>{row.map((v,j)=><button key={j} aria-label={'Motor '+(i+1)+' step '+(j+1)} title="Cycle strength" style={{background:'rgba(197,229,255,'+(.07+.87*(v>3?v/100:v/3))+')'}} onClick={()=>cycleMatrixCell(i,j)}/>)}</div>)}</div>
+<Pick title="Pattern" value={vib.selectedPatternId} items={[...BUILTIN_HAPTIC_PATTERNS,{id:'custom',label:'Custom'}]} choose={id=>{const bp=BUILTIN_HAPTIC_PATTERNS.find(b=>b.id===id);patchVib({selectedPatternId:id,patternMatrix:bp?.matrix||vib.patternMatrix})}}/>
+<Track name="Step length" value={vib.patternStepMs} min={25} max={250} step={5} unit=" ms" set={patternStepMs=>patchVib({patternStepMs})}/>
+<Turn title="Loop" on={vib.patternLoop} toggle={()=>patchVib({patternLoop:!vib.patternLoop})}/>
+<Turn title="Ramp" on={vib.patternRamp} toggle={()=>patchVib({patternRamp:!vib.patternRamp})}/> </>} tid="vibration-workbench" title="Vibration" info={slot.display_name} more={openDeep} extra="Audio & motor tests"
+stage={<div className="vPulse"><Still slot={slot}/><div className="vWaves">{Array.from({length:83},(_,i)=><i key={i} style={{height:(5+Math.abs(Math.sin(i/4)*Math.sin(i/13))*(i<42?vib.leftGrip:vib.rightGrip)*vib.masterIntensity/112)+'%'}}/>)}</div></div>}
+caption={<><span>Grip balance　 /　 {vib.leftGrip}% left　　 {vib.rightGrip}% right</span><button type="button" onClick={()=>triggerPulse('Motor Test',vib.leftGrip,vib.rightGrip,hasTriggerMotors?vib.leftTrigger:0,hasTriggerMotors?vib.rightTrigger:0,320)}>Test motors</button></>}>
+<Turn title="Audio haptics (WASAPI)" on={vib.universalHaptics} toggle={toggleUniversal}/>
+<Pick title="Mode" items={['Auto Hybrid','FPS & Action','Music & Vocals','Racing & Drift','RPG & Melee','Cinema & Film']} value={vib.mode} choose={mode=>patchVib({mode})}/>
+<Pick title="Comfort" items={['Feather','Balanced','Full Punch']} value={vib.comfort} choose={comfort=>patchVib({comfort})}/>
+<Track name="Rumble boost" min={0} max={200} value={vib.pcRumbleBoostPct} set={pcRumbleBoostPct=>patchVib({pcRumbleBoostPct})}/>
+{[['masterIntensity','Master intensity'],['leftGrip','Left grip'],['rightGrip','Right grip'],...(hasTriggerMotors?[['leftTrigger','Left trigger'],['rightTrigger','Right trigger']]:[])].map(([k,n])=><Track key={k} name={n} value={Number(vib[k as keyof typeof vib])} set={v=>patchVib({[k]:v})}/>)}{statusNote&&<div role="status" className="vNote">{statusNote}</div>}</Scene></>;
 }
 
 const RGB_SWATCHES = [
@@ -2252,6 +2350,8 @@ export function PS5RgbView({
   const [readingRgb, setReadingRgb] = useState(false);
   const padRef = useRef<HTMLDivElement | null>(null);
   const rgbSyncMountedRef = useRef(false);
+  const suppressWriteRef = useRef(false);
+  const autoReadKeyRef = useRef("");
 
   // Sync HSV color pad whenever config.rgb.colorHex changes externally (e.g. Community Install or Read RGB)
   useEffect(() => {
@@ -2261,6 +2361,54 @@ export function PS5RgbView({
     setVal(v);
   }, [rgb.colorHex]);
 
+  // Auto-read physical controller RGB once on entering Lighting for connected KeyLinker BLE controllers
+  // when no software streaming effect is active.
+  useEffect(() => {
+    const isKeyLinker =
+      slot.model_id === "x20_pro" ||
+      slot.model_id === "x20" ||
+      slot.model_id === "generic_keylinker";
+    if (!slot.connected || slot.eco_mode || !slot.has_rgb || !isKeyLinker || rgb.effect !== "none") {
+      return;
+    }
+    const readKey = `${slot.model_id}/${slot.slot_index}`;
+    if (autoReadKeyRef.current === readKey) return;
+    autoReadKeyRef.current = readKey;
+    let cancelled = false;
+    void backend
+      .bleReadControllerLighting()
+      .then((live) => {
+        if (cancelled || !live.connected) return;
+        const modeMap: Record<string, RgbHardwareMode> = {
+          Off: "Off",
+          Rainbow: "Rainbow",
+          Solid: "Solid",
+          Breathe: "Breathe",
+          Cycle: "Cycle",
+        };
+        const mappedMode = modeMap[live.mode_label] ?? "Solid";
+        suppressWriteRef.current = true;
+        onChange((prev) => {
+          if (prev.rgb.effect !== "none") return prev;
+          return {
+            ...prev,
+            rgb: {
+              ...prev.rgb,
+              colorHex: live.hex,
+              brightness: live.brightness_pct,
+              mode: mappedMode,
+              effect: "none",
+            },
+          };
+        });
+        setStatusNote(live.summary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [slot.connected, slot.eco_mode, slot.has_rgb, slot.model_id, slot.slot_index]);
+
   // Fast persistent BLE lighting sync:
   // - Native modes (Solid/Rainbow/Breathe/Cycle/Off): fast ~60-110ms persistent GATT write
   // - Live Effects (12 custom effects): starts real 0ms-gap persistent BLE streaming loop
@@ -2269,7 +2417,11 @@ export function PS5RgbView({
       rgbSyncMountedRef.current = true;
       return;
     }
-    if (slot.eco_mode || !slot.has_rgb) return;
+    if (suppressWriteRef.current) {
+      suppressWriteRef.current = false;
+      return;
+    }
+    if (!slot.connected || slot.eco_mode || !slot.has_rgb) return;
     const timer = window.setTimeout(() => {
       if (rgb.effect !== "none" && rgb.mode !== "Off") {
         void backend
@@ -2283,6 +2435,7 @@ export function PS5RgbView({
             idle_timeout_sec: rgb.idleTimeoutSec,
             audio_style: rgb.audioStyle,
             audio_sensitivity: rgb.audioSensitivity,
+            beat_flash_boost: rgb.beatFlashBoost,
           })
           .then((msg) => setStatusNote(msg))
           .catch((e) => setStatusNote(e instanceof Error ? e.message : String(e)));
@@ -2297,6 +2450,7 @@ export function PS5RgbView({
   }, [
     slot.eco_mode,
     slot.has_rgb,
+    slot.connected,
     rgb.colorHex,
     rgb.mode,
     rgb.brightness,
@@ -2307,6 +2461,7 @@ export function PS5RgbView({
     rgb.idleTimeoutSec,
     rgb.audioStyle,
     rgb.audioSensitivity,
+    rgb.beatFlashBoost,
   ]);
 
   async function handleReadControllerRgb() {
@@ -2387,7 +2542,9 @@ export function PS5RgbView({
     }
   }
 
-  return (
+
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="rgb-workbench" style={{ position: "relative", display: "flex", flexDirection: "column", gap: 18 }}>
       <EcoLockOverlay active={slot.eco_mode} featureName="RGB Lighting" onTurnOffEco={onToggleEco} variant="ps5" />
 
@@ -2451,18 +2608,10 @@ export function PS5RgbView({
 
       {/* Clean 2-Zone Split */}
       <div style={{ display: "grid", gridTemplateColumns: "0.96fr 1.04fr", gap: 22, alignItems: "start" }}>
-        {/* Left: Dual Hardware LED Diffuser + 2D Color Pad + Hairline Brightness/Sync Rows */}
+        {/* Left: Live 3D Controller Preview + 2D Color Pad + Hairline Brightness/Sync Rows */}
         <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div className="hz-surface" style={{ borderRadius: 16, padding: "8px 12px", background: "rgba(5, 10, 22, 0.78)" }}>
-            <RgbStripsCanvas
-              colorHex={rgb.colorHex}
-              hardwareMode={rgb.mode}
-              effect={rgb.effect}
-              brightness={rgb.brightness}
-              palette={rgb.palette}
-              off={slot.eco_mode || rgb.mode === "Off"}
-              height={132}
-            />
+          <div className="hz-surface" style={{ borderRadius: 16, padding: "8px 12px", background: "rgba(5, 10, 22, 0.78)", height: 224 }}>
+            <LiveSurface only3D model={slot.model_id} finish={slot.finish_id}>{null}</LiveSurface>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 24px", gap: 10, height: 146 }}>
@@ -2749,9 +2898,9 @@ export function PS5RgbView({
                 </label>
                 <label className="hz-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4, padding: "10px 4px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
-                    <span>BLE Write Cap</span><strong>{rgb.writeCap} Hz</strong>
+                    <span>BLE Write Cap</span><strong>{rgb.writeCap === 0 ? "Unlimited" : `${rgb.writeCap} Hz`}</strong>
                   </div>
-                  <input type="range" min={1} max={15} value={rgb.writeCap} onChange={(e) => patchRgb({ writeCap: Number(e.target.value) })} className="ps5-slider" />
+                  <input type="range" min={0} max={15} value={rgb.writeCap} onChange={(e) => patchRgb({ writeCap: Number(e.target.value) })} className="ps5-slider" />
                 </label>
                 <label className="hz-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4, padding: "10px 4px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
@@ -2764,8 +2913,22 @@ export function PS5RgbView({
           )}
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><EcoLockOverlay active={slot.eco_mode} featureName="rgb" onTurnOffEco={onToggleEco} variant="ps5" /><Scene tools={<> {slot.model_id !== "x20_pro" && <Pick title="Lighting zone" value={rgb.zone} items={['All Zones','Left Ring','Right Ring','Grip Strips']} choose={zone=>patchRgb({zone})}/>}
+<div className="vRow">Palette<span>{rgb.palette.map((c,i)=><input type="color" key={i} aria-label={'Palette '+(i+1)} value={c} onChange={e=>patchRgb({palette:rgb.palette.map((v,j)=>i===j?e.target.value:v)})}/>)}</span></div>
+<Pick title="Audio style" value={rgb.audioStyle} items={['Auto','Spectrum','Beat Shift','Bass Fire','Aurora','Drop Strobe']} choose={audioStyle=>patchRgb({audioStyle})}/>
+<Track name="Sensitivity" value={rgb.audioSensitivity} set={audioSensitivity=>patchRgb({audioSensitivity})}/>
+<Turn title="Beat flash" on={rgb.beatFlashBoost} toggle={()=>patchRgb({beatFlashBoost:!rgb.beatFlashBoost})}/>
+<Turn title="Match app theme" on={rgb.matchAppTheme} toggle={()=>{const next=!rgb.matchAppTheme;patchRgb(next&&featuredGame?.accent_hex?{matchAppTheme:true,colorHex:featuredGame.accent_hex,effect:'none',mode:rgb.mode==='Off'?'Solid':rgb.mode}:{matchAppTheme:next})}}/> </>} tid="rgb-workbench" info={slot.display_name} title="Lighting" more={openDeep} extra="Lighting presets & sync"
+stage={<LiveSurface only3D model={slot.model_id} finish={slot.finish_id}>{null}</LiveSurface>}
+caption={<span>{slot.model_id === "x20_pro" ? "Grip strips" : rgb.zone}　 /　 {rgb.colorHex.toUpperCase()}　 /　 {rgb.brightness}%{!slot.connected?"　 /　 Offline":""}</span>}>
+<label className="vRow">Color<span>{rgb.colorHex.toUpperCase()}<input type="color" aria-label="LED color" value={rgb.colorHex} onChange={e=>patchRgb({colorHex:e.target.value,effect:'none',mode:rgb.mode==='Off'?'Solid':rgb.mode})}/></span></label>
+<div className="vColors">{['#F8F9FD','#81DDF7','#436DEF','#9B63FC','#F46D9D','#FC554B','#FFC777','#66ECB1'].map(c=><button key={c} aria-label={c} style={{background:c}} aria-pressed={rgb.colorHex.toUpperCase()===c} onClick={()=>patchRgb({colorHex:c,effect:'none',mode:rgb.mode==='Off'?'Solid':rgb.mode})}/>)}</div>
+<Pick title="Onboard lighting" items={["Solid","Breathe","Rainbow","Cycle","Off"]} value={rgb.mode} choose={mode=>patchRgb({mode,effect:"none"})}/>
+<Pick title="Effect" value={rgb.effect} items={[{id:'none',label:'Use onboard mode'},...RGB_12_EFFECTS.filter(x=>x.id!=='none')]} choose={effect=>patchRgb({effect,mode:rgb.mode==="Off"&&effect!=="none"?"Solid":rgb.mode})}/>
+<Track name="Brightness" value={rgb.brightness} set={brightness=>patchRgb({brightness})}/>
+<Track name="Animation speed" value={rgb.speed} min={10} set={speed=>patchRgb({speed})}/>{slot.connected&&statusNote&&<div role="status" className="vNote">{statusNote}</div>}
+</Scene></>;
 }
 
 const SCREEN_TEMPLATES: { id: ScreenTemplateId; label: string }[] = [
@@ -2788,13 +2951,14 @@ export function PS5ScreenView({
 }: SharedProps & { featuredGame: GameEntry | null; onToggleEco: () => void }) {
   const scr = config.screen;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bezelCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const clip = useRef<AbortController|null>(null)
+  const [processing,processClip]=useState(false)
+  useEffect(()=>()=>clip.current?.abort(),[])
   const [loadedMedia, setLoadedMedia] = useState<DecodedScreenMedia | null>(null);
+  useEffect(()=>()=>loadedMedia?.dispose(),[loadedMedia])
   const [probeRes, setProbeRes] = useState<ScreenComProbeResult | null>(null);
-  const [animateOn, setAnimateOn] = useState(true);
-  const [previewShell, setPreviewShell] = useState<"white" | "black">(() =>
-    slot.finish_id === "white" ? "white" : "white"
-  );
+  const animateOn = scr.animated && (!loadedMedia || loadedMedia.frames.length>1);
+  const framePosition=useRef(0);
   const [flashNote, setFlashNote] = useState<string | null>(null);
   const [uploadingScreen, setUploadingScreen] = useState(false);
 
@@ -2808,15 +2972,15 @@ export function PS5ScreenView({
 
   // Load any custom image or animated GIF set via Community Install or local file picker
   useEffect(() => {
+    framePosition.current=0;
     const url = scr.customImageUrl;
     if (!url) {
-      setLoadedMedia((prev) => {
-        prev?.dispose();
-        return null;
-      });
+      setLoadedMedia(null);
       return;
     }
     let cancelled = false;
+    setLoadedMedia(null);
+
     setFlashNote("Loading custom 160x80 artwork...");
     void loadScreenMedia(url)
       .then((media) => {
@@ -2824,10 +2988,7 @@ export function PS5ScreenView({
           media.dispose();
           return;
         }
-        setLoadedMedia((prev) => {
-          prev?.dispose();
-          return media;
-        });
+        setLoadedMedia(media);
         setFlashNote(
           media.isAnimated
             ? `Loaded ${media.frames.length}-frame animated GIF (${media.defaultDelayMs}ms/frame) into 160x80 preview.`
@@ -2865,123 +3026,95 @@ export function PS5ScreenView({
     };
   }, []);
 
+  const [sending, setSending] = useState(false);
+  const [full, expand] = useState(false);
+
   useEffect(() => {
     let raf = 0;
-    let frameIdx = 0;
+    let frameIdx = framePosition.current;
     let lastFrameAt = performance.now();
+    let lastDrawAt = 0;
+    const isMediaAnimated = Boolean(animateOn && loadedMedia && loadedMedia.frames.length > 1);
+    const isTemplateAnimated = Boolean(animateOn && !loadedMedia);
+    const isAnimated = isMediaAnimated || isTemplateAnimated;
+    const templateIntervalMs = Math.round(1000 / Math.max(8, Math.min(30, scr.fps || 12)));
 
-    const render = (now: number) => {
+    const drawOnce = (now: number) => {
       const cv = canvasRef.current;
-      if (cv) {
-        const ctx = cv.getContext("2d");
-        if (ctx) {
-          const t = animateOn ? now * 0.002 * (scr.fps / 12) : 0;
+      if (!cv) return;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
 
-          if (loadedMedia && loadedMedia.frames.length > 0) {
-            if (animateOn && loadedMedia.frames.length > 1) {
-              const cur = loadedMedia.frames[frameIdx % loadedMedia.frames.length];
-              const targetDelay = Math.max(20, cur.delayMs || loadedMedia.defaultDelayMs);
-              if (now - lastFrameAt >= targetDelay) {
-                frameIdx = (frameIdx + 1) % loadedMedia.frames.length;
-                lastFrameAt = now;
-              }
-            } else {
-              frameIdx = 0;
-            }
-            const activeFrame = loadedMedia.frames[frameIdx % loadedMedia.frames.length];
-            drawScreenFrame(ctx, activeFrame, {
-              fitMode: scr.fitMode,
-              rotationDeg: scr.rotationDeg,
-              zoom: scr.zoom,
-              panX: scr.panX,
-              panY: scr.panY,
-              brightness: scr.brightness,
-              contrast: scr.contrast,
-            });
-          } else {
-            ctx.save();
-            ctx.fillStyle = "#040812";
-            ctx.fillRect(0, 0, 160, 80);
-            const acc = scr.accentHex || "#38BDF8";
-            if (scr.template === "cyber_horizon") {
-              const g = ctx.createLinearGradient(0, 0, 0, 80);
-              g.addColorStop(0, "#0A0F2C");
-              g.addColorStop(0.55, "#1E1B4B");
-              g.addColorStop(1, "#030612");
-              ctx.fillStyle = g;
-              ctx.fillRect(0, 0, 160, 80);
-              ctx.strokeStyle = acc;
-              for (let y = 44; y < 80; y += 7) {
-                const off = (t * 14) % 7;
-                ctx.beginPath();
-                ctx.moveTo(0, y + off);
-                ctx.lineTo(160, y + off);
-                ctx.stroke();
-              }
-            } else if (scr.template === "pulse_wave") {
-              ctx.strokeStyle = acc;
-              ctx.lineWidth = 2;
-              ctx.beginPath();
-              for (let x = 0; x < 160; x += 2) {
-                const y = 40 + Math.sin(x * 0.09 + t * 2.5) * 18 * Math.sin(x * 0.02);
-                if (x === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
-              }
-              ctx.stroke();
-            } else if (scr.template === "studio_ring") {
-              ctx.strokeStyle = acc;
-              ctx.lineWidth = 2.5;
-              ctx.beginPath();
-              ctx.arc(80, 40, 24 + Math.sin(t) * 3, t, t + Math.PI * 1.45);
-              ctx.stroke();
-            } else if (scr.template === "starfield_warp") {
-              ctx.fillStyle = "#FFFFFF";
-              for (let i = 0; i < 28; i++) {
-                const a = i * 2.39996;
-                const d = (i * 7 + t * 28) % 80;
-                ctx.fillRect(80 + Math.cos(a) * d, 40 + Math.sin(a) * d * 0.55, 2, 2);
-              }
-            } else if (scr.template === "plasma_halo") {
-              const rad = ctx.createRadialGradient(80 + Math.cos(t) * 20, 40, 4, 80, 40, 74);
-              rad.addColorStop(0, acc);
-              rad.addColorStop(0.55, "#4F46E5");
-              rad.addColorStop(1, "#040812");
-              ctx.fillStyle = rad;
-              ctx.fillRect(0, 0, 160, 80);
-            } else {
-              const rad = ctx.createLinearGradient(0, 0, 160, 80);
-              rad.addColorStop(0, "#0F1D3A");
-              rad.addColorStop(1, "#050A18");
-              ctx.fillStyle = rad;
-              ctx.fillRect(0, 0, 160, 80);
-              ctx.strokeStyle = acc;
-              ctx.strokeRect(4, 4, 152, 72);
-            }
-            ctx.fillStyle = "#FFFFFF";
-            ctx.font = "bold 14px sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(scr.labelText || "X20 PRO", 80, 45);
-            ctx.restore();
-          }
-
-          const bezel = bezelCanvasRef.current;
-          if (bezel) {
-            const bctx = bezel.getContext("2d");
-            if (bctx) bctx.drawImage(cv, 0, 0, 160, 80);
+      if (loadedMedia && loadedMedia.frames.length > 0) {
+        let shouldRedraw = lastDrawAt === 0;
+        if (isMediaAnimated) {
+          const cur = loadedMedia.frames[frameIdx % loadedMedia.frames.length];
+          const targetDelay = Math.max(20, cur.delayMs || loadedMedia.defaultDelayMs);
+          if (now - lastFrameAt >= targetDelay) {
+            frameIdx = (frameIdx + 1) % loadedMedia.frames.length;
+            framePosition.current = frameIdx;
+            lastFrameAt = now;
+            shouldRedraw = true;
           }
         }
+        if (shouldRedraw) {
+          const activeFrame = loadedMedia.frames[frameIdx % loadedMedia.frames.length];
+          drawScreenFrame(ctx, activeFrame, {
+            fitMode: scr.fitMode,
+            rotationDeg: scr.rotationDeg,
+            zoom: scr.zoom,
+            panX: scr.panX,
+            panY: scr.panY,
+            brightness: scr.brightness,
+            contrast: scr.contrast,
+          });
+          liveScreen(cv, slot.slot_index);
+          lastDrawAt = now;
+        }
+      } else {
+        if (lastDrawAt === 0 || (isTemplateAnimated && now - lastDrawAt >= templateIntervalMs)) {
+          const t = animateOn ? now * 0.002 * (scr.fps / 12) : 0;
+          drawTemplate(ctx,scr,t);
+          liveScreen(cv, slot.slot_index);
+          lastDrawAt = now;
+        }
+      }
+    };
+
+    drawOnce(performance.now());
+    if (!isAnimated) return;
+
+    const render = (now: number) => {
+      if (!document.hidden) {
+        drawOnce(now);
       }
       raf = requestAnimationFrame(render);
     };
     raf = requestAnimationFrame(render);
     return () => cancelAnimationFrame(raf);
-  }, [scr, loadedMedia, animateOn]);
+  }, [scr, loadedMedia, animateOn, full, slot.slot_index]);
 
-  function handleFilePick(e: ChangeEvent<HTMLInputElement>) {
+  async function handleFilePick(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
+    e.currentTarget.value=""
+    clip.current?.abort()
+    const job=new AbortController()
+    clip.current=job
+    if(file.type.startsWith("video/")){
+      processClip(true)
+      try{
+        const customImageUrl=await videoToScreen(file,job.signal,p=>setFlashNote("Preparing clip "+p+"%"))
+        if(!job.signal.aborted)patchScr({customImageUrl,mode:"Custom Artwork",caption:file.name,animated:true})
+      }catch(e){if(!job.signal.aborted)setFlashNote(String(e))}
+      finally{if(!job.signal.aborted)processClip(false)}
+      return
+    }
+    processClip(false)
+    const reader = new FileReader()
+    reader.onerror=()=>setFlashNote("Image could not be read.")
     reader.onload = () => {
+      if(job.signal.aborted)return
       const dataUrl = String(reader.result);
       patchScr({
         mode: "Custom Artwork",
@@ -2995,7 +3128,8 @@ export function PS5ScreenView({
 
   async function handleProbeComPorts() {
     playCue("button");
-    const res = await backend.probeScreenFlashPorts();
+    const res = await backend.probeScreenFlashPorts().catch(e=>{setFlashNote(String(e));setProbeRes(null);return null})
+    if(!res)return
     setProbeRes(res);
     setFlashNote(
       res.white_flash_ready
@@ -3005,25 +3139,29 @@ export function PS5ScreenView({
   }
 
   async function handleUploadToScreen() {
-    if (uploadingScreen) return;
+    if (uploadingScreen||processing||slot.eco_mode||(scr.customImageUrl&&loadedMedia?.url!==scr.customImageUrl)) return;
     const cv = canvasRef.current;
     if (!cv) return;
-    const ctx = cv.getContext("2d");
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
 
     playCue("enter");
     setUploadingScreen(true);
-    const isAnim = Boolean(animateOn && loadedMedia && loadedMedia.frames.length > 1);
+    const isMediaAnim = Boolean(animateOn && loadedMedia && loadedMedia.frames.length > 1);
+    const isTemplateAnim = Boolean(animateOn && !loadedMedia);
     setFlashNote(
-      isAnim
+      isMediaAnim
         ? `Probing White Flash Mode (VID_EEEF&PID_268A) and uploading ${loadedMedia!.frames.length}-frame GIF animation...`
-        : "Probing White Flash Mode (VID_EEEF&PID_268A) and uploading 160x80 RGB565 frame..."
+        : isTemplateAnim
+          ? "Probing White Flash Mode (VID_EEEF&PID_268A) and uploading 16-frame template animation..."
+          : "Probing White Flash Mode (VID_EEEF&PID_268A) and uploading 160x80 RGB565 frame..."
     );
     try {
       const probe = await backend.probeScreenFlashPorts();
       setProbeRes(probe);
-      const portOverride = probe.detected_ports.find((p) => /^COM\d+$/i.test(p)) ?? null;
-      if (isAnim && loadedMedia) {
+      if(!probe.white_flash_ready)throw Error("Reconnect the controller in White Flash Mode.")
+      const portOverride = null; // Let the native transport match the Flash Mode VID/PID.
+      if (isMediaAnim && loadedMedia) {
         const extracted = extractScreenAnimationRgbaFrames(loadedMedia, {
           fitMode: scr.fitMode,
           rotationDeg: scr.rotationDeg,
@@ -3038,6 +3176,21 @@ export function PS5ScreenView({
           extracted.delayMs,
           portOverride
         );
+        setFlashNote(report.message);
+      } else if (isTemplateAnim) {
+        const frameCount = 16;
+        const off = document.createElement("canvas");
+        off.width = 160;
+        off.height = 80;
+        const octx = off.getContext("2d", { willReadFrequently: true });
+        if (!octx) throw Error("Could not initialize offscreen canvas.");
+        const frames: number[][] = [];
+        for (let i = 0; i < frameCount; i++) {
+          drawTemplate(octx,scr, (i / frameCount) * Math.PI * 2);
+          frames.push(Array.from(octx.getImageData(0, 0, 160, 80).data));
+        }
+        const delayMs = Math.max(50, Math.min(250, Math.round(1000 / Math.max(6, Math.min(20, scr.fps || 12)))));
+        const report = await backend.uploadScreenAnimation(frames, delayMs, portOverride);
         setFlashNote(report.message);
       } else {
         const img = ctx.getImageData(0, 0, 160, 80);
@@ -3067,15 +3220,12 @@ export function PS5ScreenView({
       out[i * 2] = (px >> 8) & 0xff;
       out[i * 2 + 1] = px & 0xff;
     }
+    const link=document.createElement('a');link.download='Voltgeist-160x80.bin'
+    link.href=URL.createObjectURL(new Blob([out]));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1500)
     setFlashNote(`Exported 160x80 RGB565 .bin (${out.byteLength.toLocaleString()} bytes) ready for flash.`);
   }
 
-  const x20ProBezelImg =
-    previewShell === "white"
-      ? "/controllers/x20_pro/finishes/white/front-full.webp"
-      : "/controllers/x20_pro/front-full.webp";
-
-  return (
+ const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="screen-workbench" style={{ position: "relative", display: "flex", flexDirection: "column", gap: 18 }}>
       <EcoLockOverlay active={slot.eco_mode} featureName="Screen (160x80 LCD)" onTurnOffEco={onToggleEco} variant="ps5" />
 
@@ -3112,7 +3262,7 @@ export function PS5ScreenView({
         <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
           <label className="ps5-chip" style={{ height: 34, padding: "0 13px", fontSize: 12, display: "inline-flex", alignItems: "center", cursor: "pointer" }}>
             <span>Choose Image...</span>
-            <input type="file" accept="image/*" onChange={handleFilePick} style={{ display: "none" }} />
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm" onChange={handleFilePick} style={{ display: "none" }} />
           </label>
           <button type="button" onClick={() => patchScr({ customImageUrl: null, mode: "Telemetry Card" })} className="ps5-chip" style={{ height: 34, padding: "0 12px", fontSize: 12 }}>
             Reset Template
@@ -3126,8 +3276,8 @@ export function PS5ScreenView({
           <button
             type="button"
             data-testid="screen-upload-btn"
-            disabled={uploadingScreen}
-            onClick={() => void handleUploadToScreen()}
+            disabled={uploadingScreen||!probeRes?.white_flash_ready}
+            onClick={()=>{expand(false);setSending(true)}}
             className="ps5-frosted-pill-primary"
             style={{ height: 34, padding: "0 16px", fontSize: 12 }}
           >
@@ -3185,7 +3335,7 @@ export function PS5ScreenView({
                 key={t.id}
                 type="button"
                 onClick={() => {
-                  patchScr({ template: t.id, customImageUrl: null, mode: "Telemetry Card" });
+                  patchScr({ template: t.id, animated:true, customImageUrl: null, mode: "Telemetry Card" });
                 }}
                 className={scr.template === t.id && !loadedMedia ? "ps5-frosted-pill-primary" : "ps5-chip"}
                 style={{ height: 32, fontSize: 12 }}
@@ -3244,7 +3394,7 @@ export function PS5ScreenView({
 
             <div className="hz-row" style={{ padding: "10px 4px" }}>
               <span style={{ fontSize: 12.5, color: "rgba(232,240,255,0.88)" }}>Live Animation ({scr.fps} fps)</span>
-              <button type="button" role="switch" aria-checked={animateOn} onClick={() => setAnimateOn((v) => !v)} className="ps5-switch">
+              <button type="button" role="switch" aria-label="Live animation" disabled={!!loadedMedia&&!loadedMedia.isAnimated} aria-checked={animateOn} onClick={() => patchScr({animated:!animateOn})} className="ps5-switch">
                 <span className="ps5-switch-thumb" />
               </button>
             </div>
@@ -3298,111 +3448,68 @@ export function PS5ScreenView({
                   : "25,600 / 3,145,728 bytes"}
               </span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "6px 0" }}>
-              <div
-                style={{
-                  position: "relative",
-                  width: "min(340px, 100%)",
-                  aspectRatio: "2 / 1",
-                  borderRadius: 10,
-                  overflow: "hidden",
-                  background: "#02050B",
-                  border: "1px solid rgba(138,175,235,0.28)",
-                  boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
-                }}
-              >
-                <canvas
-                  ref={canvasRef}
-                  width={160}
-                  height={80}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: "6px 0", height: 240 }}>
+              <LiveSurface split model={slot.model_id} finish={slot.finish_id}>
+                <div
                   style={{
-                    width: "100%",
-                    height: "100%",
-                    display: "block",
-                    imageRendering: "pixelated",
+                    position: "relative",
+                    width: "min(340px, 100%)",
+                    aspectRatio: "2 / 1",
+                    borderRadius: 10,
+                    overflow: "hidden",
+                    background: "#02050B",
+                    border: "1px solid rgba(138,175,235,0.28)",
+                    boxShadow: "0 12px 30px rgba(0,0,0,0.65)",
                   }}
-                />
-                {!loadedMedia && scr.customImageUrl && (
-                  <img
-                    data-testid="screen-target-img-fallback"
-                    src={scr.customImageUrl}
-                    alt={scr.caption || "Custom 160x80 Artwork"}
+                >
+                  <canvas
+                    ref={canvasRef}
+                    width={160}
+                    height={80}
                     style={{
-                      position: "absolute",
-                      inset: 0,
                       width: "100%",
                       height: "100%",
-                      objectFit: scr.fitMode === "fit" ? "contain" : "cover",
-                      background: "#040812",
+                      display: "block",
                       imageRendering: "pixelated",
                     }}
                   />
-                )}
-              </div>
+                  {!loadedMedia && scr.customImageUrl && (
+                    <img
+                      data-testid="screen-target-img-fallback"
+                      src={scr.customImageUrl}
+                      alt={scr.caption || "Custom 160x80 Artwork"}
+                      style={{
+                        position: "absolute",
+                        inset: 0,
+                        width: "100%",
+                        height: "100%",
+                        objectFit: scr.fitMode === "fit" ? "contain" : "cover",
+                        background: "#040812",
+                        imageRendering: "pixelated",
+                      }}
+                    />
+                  )}
+                </div>
+              </LiveSurface>
             </div>
           </section>
 
-          <section className="hz-surface" style={{ borderRadius: 18, padding: "14px 18px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
-                ON-CONTROLLER LIVE BEZEL · X20 PRO
-              </span>
-              <div style={{ display: "flex", gap: 5 }}>
-                <button type="button" onClick={() => setPreviewShell("white")} className={previewShell === "white" ? "ps5-chip-active" : "ps5-chip"} style={{ height: 24, padding: "0 10px", fontSize: 11 }}>
-                  White
-                </button>
-                <button type="button" onClick={() => setPreviewShell("black")} className={previewShell === "black" ? "ps5-chip-active" : "ps5-chip"} style={{ height: 24, padding: "0 10px", fontSize: 11 }}>
-                  Graphite
-                </button>
-              </div>
-            </div>
-
-            <div data-testid="screen-bezel-preview" style={{ position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <svg
-                viewBox="288 54 960 510"
-                preserveAspectRatio="xMidYMid meet"
-                style={{ width: "100%", maxHeight: 260, display: "block", filter: "drop-shadow(0 16px 28px rgba(0,0,0,0.55))" }}
-              >
-                <defs>
-                  <linearGradient id="horizon-bezel-fade" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#FFFFFF" stopOpacity="1" />
-                    <stop offset="82%" stopColor="#FFFFFF" stopOpacity="1" />
-                    <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-                  </linearGradient>
-                  <mask id="horizon-bezel-mask">
-                    <rect x="288" y="54" width="960" height="510" fill="url(#horizon-bezel-fade)" />
-                  </mask>
-                </defs>
-                <g mask="url(#horizon-bezel-mask)">
-                  <image key={x20ProBezelImg} href={x20ProBezelImg} x="0" y="0" width="1536" height="1024" preserveAspectRatio="none" />
-                  <rect x="623" y="109" width="288" height="148" rx="14" fill="#000000" stroke="rgba(160,198,255,0.24)" strokeWidth="2" />
-                  <foreignObject x="627" y="113" width="280" height="140">
-                    <div style={{ position: "relative", width: "100%", height: "100%", borderRadius: 12, overflow: "hidden", background: "#000000" }}>
-                      <canvas ref={bezelCanvasRef} width={160} height={80} style={{ width: "100%", height: "100%", display: "block", imageRendering: "pixelated" }} />
-                      {!loadedMedia && scr.customImageUrl && (
-                        <img
-                          data-testid="screen-bezel-img-fallback"
-                          src={scr.customImageUrl}
-                          alt={scr.caption || "Custom 160x80 Artwork"}
-                          style={{
-                            position: "absolute",
-                            inset: 0,
-                            width: "100%",
-                            height: "100%",
-                            objectFit: scr.fitMode === "fit" ? "contain" : "cover",
-                            background: "#040812",
-                            imageRendering: "pixelated",
-                          }}
-                        />
-                      )}
-                    </div>
-                  </foreignObject>
-                </g>
-              </svg>
-            </div>
-          </section>
+          
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><EcoLockOverlay active={slot.eco_mode} featureName="screen" onTurnOffEco={onToggleEco} variant="ps5" /><Scene tools={<> {['X','Y'].map((axis,i)=><Track key={axis} name={i?'Vertical offset':'Horizontal offset'} value={(i?scr.panY:scr.panX)} unit=" px" min={i?-40:-60} max={i?40:60} set={v=>patchScr({['pan'+axis]:v})}/>)}
+<Track name="Contrast" value={Math.round(scr.contrast*100)} min={50} max={160} set={n=>patchScr({contrast:n/100})}/>
+<Pick title="Rotation" value={scr.rotationDeg} items={[0,90,180,270].map(id=>({id,label:id+'°'}))} choose={n=>patchScr({rotationDeg:+n as 0|90|180|270})}/>
+<button className="vRow" onClick={()=>patchScr({panX:0,panY:0,zoom:1,rotationDeg:0,brightness:0,contrast:1})}>Reset adjustments <Flip/></button> </>} tid="screen-workbench" title="Screen" info="X20 Pro　 /　 160 × 80 LCD" more={openDeep} extra="Display options & export"
+stage={<LiveSurface split model={slot.model_id} finish={slot.finish_id}><div className="screenPanel" data-testid="screen-bezel-preview"><canvas width="160" height="80" ref={canvasRef}/></div></LiveSurface>}
+caption={<><button disabled={!!loadedMedia&&!loadedMedia.isAnimated} onClick={()=>patchScr({animated:!animateOn})}>{animateOn?<Stop/>:<Start/>}{animateOn?'Pause':'Play'}</button><span>160 × 80　·　{loadedMedia?.isAnimated?loadedMedia.frames.length+" frames":loadedMedia?"Still image":animateOn?scr.fps+" fps":"Paused"}</span></>}>
+<label className="vUpload"><Add/>Choose image, GIF or video<input type="file" aria-label="Choose image, GIF or video" accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm" onChange={handleFilePick}/></label><small style={{display:"block",margin:"6px 0",color:"var(--dim)"}}>Videos use the first 8 seconds.</small>
+<Pick title="Artwork" items={[...(scr.customImageUrl?[{id:'file',label:'Custom artwork'}]:[]),...SCREEN_TEMPLATES]} value={scr.customImageUrl?'file':scr.template} choose={template=>patchScr({template:template as typeof scr.template,animated:true,customImageUrl:null,mode:'Telemetry Card'})}/>
+<Pick title="Framing" items={[{id:'fit',label:'Fit inside'},{id:'fill',label:'Fill and crop'}]} value={scr.fitMode} choose={fitMode=>patchScr({fitMode})}/>
+<Track name="Zoom" min={50} max={250} value={Math.round(scr.zoom*100)} set={n=>patchScr({zoom:n/100})}/>
+<Track name="Brightness" min={-50} max={50} value={scr.brightness} set={brightness=>patchScr({brightness})}/>
+<div className="sendLCD"><button className="vUpload" disabled={processing||uploadingScreen||slot.eco_mode||!!scr.customImageUrl&&loadedMedia?.url!==scr.customImageUrl} onClick={()=>{setFlashNote(null);setSending(true)}}>Send to controller <Forward/></button></div>
+{sending&&<SendScreen animation={Boolean(animateOn&&(loadedMedia?.isAnimated||(!loadedMedia)))} busy={uploadingScreen} close={()=>setSending(false)} note={flashNote} ready={!!probeRes?.white_flash_ready} probe={handleProbeComPorts} send={handleUploadToScreen}/>}
+{!sending&&flashNote&&<div className="vNote" role="status">{flashNote}</div>}</Scene></>;
 }

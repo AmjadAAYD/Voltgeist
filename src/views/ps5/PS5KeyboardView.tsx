@@ -1,3 +1,6 @@
+import {ArrowLeft as Back} from "lucide-react";
+import {KeyDiagram} from "./MouseDiagram";
+import {Track, Pick, LinkRow, Scene} from "./StudioControls";
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import type { PlayerSlot } from "../../bridge";
@@ -234,7 +237,9 @@ export function PS5KeyboardView({ slot, config, onChange }: PS5KeyboardViewProps
     setStatusNote("Cleared all controller-to-keyboard bindings.");
   }
 
-  return (
+
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="keyboard-workbench" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Spatial Header */}
       <header
@@ -581,6 +586,11 @@ export function PS5KeyboardView({ slot, config, onChange }: PS5KeyboardViewProps
           )}
         </div>
       </div>
-    </div>
-  );
+    </div></div>;
+return <><Scene tools={<> <div className="keys">{PAD_BUTTON_GROUPS.flatMap(g=>g.buttons).map(k=><button key={k} aria-pressed={selectedBtn===k} onClick={()=>setSelectedBtn(k)}>{k}</button>)}</div> </>} tid="keyboard-workbench" title="Keyboard" info={slot.display_name} more={openDeep} extra="Key library & presets" stage={<KeyDiagram slot={slot} current={selectedBtn} choose={setSelectedBtn} assign={v=>setBinding(selectedBtn,v)} bound={currentKey||""}/>} caption={<span>{boundCount} bindings　 /　 {currentKey||'No key assigned'}</span>}>
+<Pick title="Controller input" items={PAD_BUTTON_GROUPS.flatMap(g=>g.buttons)} value={selectedBtn} choose={setSelectedBtn}/>
+<LinkRow title={capturing?'Press a key…':'Assign key'} value={currentKey||'Unassigned'} run={()=>setCapturing(true)}/>
+<Pick title="Behavior" items={['Hold','Tap','Toggle','Turbo']} value={currentMode} choose={v=>setMode(selectedBtn,v)}/>
+{currentMode==='Turbo'&&<Track name="Frequency" min={1} max={30} value={currentTurbo} unit=" Hz" set={n=>setTurbo(selectedBtn,n)}/>}
+{currentKey&&<LinkRow title="Clear binding" run={()=>setBinding(selectedBtn,'')}/>}</Scene></>;
 }

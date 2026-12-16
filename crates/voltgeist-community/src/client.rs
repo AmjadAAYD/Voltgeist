@@ -28,7 +28,7 @@ impl Default for VoltgeistWorkerConfig {
         let hw_hash = format!("hw-{}", fnv1a_64_hex(hw_seed.as_bytes()));
         Self {
             base_url,
-            offline_mode: false,
+            offline_mode: cfg!(test),
             account_uid: "local-operator".into(),
             hw_hash,
         }
@@ -238,7 +238,7 @@ mod win_http {
         body: &[u8],
     ) -> Result<(u16, String), String> {
         unsafe {
-            let agent = to_wide("Voltgeist/0.28.0");
+            let agent = to_wide("Voltgeist/0.29.0");
             let session = WinHttpOpen(
                 agent.as_ptr(),
                 WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -385,10 +385,16 @@ mod win_http {
             "-X",
             method,
             "-A",
-            "Voltgeist/0.28.0",
+            "Voltgeist/0.29.0",
             "-w",
             "\n%{http_code}",
         ]);
+        let has_content_type = headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+        if !has_content_type {
+            cmd.arg("-H").arg("Content-Type: application/json");
+        }
         for (k, v) in headers {
             cmd.arg("-H").arg(format!("{k}: {v}"));
         }
@@ -426,7 +432,8 @@ pub fn execute_worker_request(
     envelope: &SignedWorkerEnvelope,
     body: &[u8],
 ) -> WorkerHttpResponse {
-    if envelope.offline_fallback {
+    // Unit tests must never submit actions using a developer's real Workshop account.
+    if envelope.offline_fallback || (cfg!(test) && envelope.method != "GET") {
         return WorkerHttpResponse {
             status_code: 0,
             body: String::new(),

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use voltgeist_transport::{find_first_connected_slot, poll_xinput_slot, XInputSnapshot};
+use voltgeist_transport::{poll_xinput_slot, XInputSnapshot};
 
 use crate::pipeline::{
     compute_mouse_pointer_velocity, PcModeConfig, PcModeEngine, VirtualControllerFrame,
@@ -232,6 +232,36 @@ mod win_input {
 
 #[cfg(target_os = "linux")]
 mod win_input {
+    use super::x11_input as x;
+    use voltgeist_transport::linux_pad::desktop::Desktop;
+    use std::cell::RefCell;
+    thread_local! { static NATIVE: RefCell<Option<Option<Desktop>>> = const { RefCell::new(None) }; }
+    pub fn prepare(active:bool){
+        NATIVE.with(|state|{
+            let mut state=state.borrow_mut();
+            if active {state.get_or_insert_with(||Desktop::open().ok());}
+            else {*state=None;}
+        });
+    }
+    fn send(native:impl FnOnce(&mut Desktop)->u32,fallback:impl FnOnce()->u32)->u32{
+        NATIVE.with(|state|{
+            let mut state=state.borrow_mut();
+            if let Some(d)=state.get_or_insert_with(||Desktop::open().ok()){native(d)}
+            else if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some(){fallback()}
+            else{0}
+        })
+    }
+    pub fn inject_mouse_motion(dx:i32,dy:i32,v:i32)->u32{send(|d|d.motion(dx,dy,v,0),||x::inject_mouse_motion(dx,dy,v))}
+    pub fn inject_mouse_hwheel(h:i32)->u32{send(|d|d.motion(0,0,0,h),||x::inject_mouse_hwheel(h))}
+    pub fn inject_mouse_button(right:bool,down:bool)->u32{send(|d|d.button(u16::from(right),down),||x::inject_mouse_button(right,down))}
+    pub fn inject_middle_button(down:bool)->u32{send(|d|d.button(2,down),||x::inject_middle_button(down))}
+    pub fn inject_xbutton(n:u32,down:bool)->u32{send(|d|d.button(if n==1{3}else{4},down),||x::inject_xbutton(n,down))}
+    pub fn inject_double_click()->u32{send(|d|[true,false,true,false].into_iter().map(|b|d.button(0,b)).sum(),x::inject_double_click)}
+    pub fn inject_vk_combo(keys:&[u16],down:bool)->u32{send(|d|d.combo(keys,down),||x::inject_vk_combo(keys,down))}
+    pub fn inject_vk_tap(keys:&[u16])->u32{send(|d|d.combo(keys,true)+d.combo(keys,false),||x::inject_vk_tap(keys))}
+}
+#[cfg(target_os="linux")]
+mod x11_input {
     use std::process::Command;
 
     fn run_xdotool(args: &[String]) -> u32 {
@@ -509,6 +539,30 @@ fn collect_active_buttons(snap: &XInputSnapshot) -> HashSet<String> {
     set
 }
 
+// Quantize after curves and smoothing. Signed endpoints keep neutral exactly zero.
+fn output_axis(value:f32, bits: Option<u8>) -> i16 {
+    let v = value.clamp(-1.0, 1.0);
+    let Some(bits @ 8..=12) = bits else { return (v * 32767.0) as i16 };
+    let half = (1u32 << (bits - 1)) as f32;
+    let (steps, extent) = if v < 0.0 { (half,32768.0) } else { (half-1.0,32767.0) };
+    ((v * steps).round() * extent / steps).round() as i16
+}
+
+#[test]
+fn exact_output_codebook_is_monotone_and_centered() {
+    for bits in 8..=12 {
+        let mut values: Vec<_> = (-32768..=32767).map(|n| output_axis(n as f32/32767.0,Some(bits))).collect();
+        assert!(values.windows(2).all(|w| w[0]<=w[1]));
+        values.dedup();
+        assert_eq!(values.len(),1usize<<bits);
+        assert_eq!(values[0],i16::MIN);
+        assert_eq!(*values.last().unwrap(),i16::MAX);
+        assert_eq!(values[1usize<<(bits-1)],0);
+    }
+    assert_eq!(output_axis(0.5,None),16383);
+    assert_eq!(output_axis(0.5,Some(13)),16383);
+}
+
 fn button_mask_for(name: &str) -> u16 {
     match name {
         "D-pad Up" | "D-Up" => 0x0001,
@@ -530,18 +584,161 @@ fn button_mask_for(name: &str) -> u16 {
     }
 }
 
+#[derive(Default)]
+struct PadFrame {
+    buttons: u16,
+    triggers: [u8; 2],
+    sticks: [i16; 4],
+}
+
+fn pad_frame(snap: &XInputSnapshot, frame: &VirtualControllerFrame, cfg: &PcModeConfig,
+    elapsed_ms: u64, smooth: &mut crate::pipeline::AnalogSmoothState) -> PadFrame {
+    let mut out_mask: u16 = 0;
+    let mut virtual_lt_override = false;
+    let mut virtual_rt_override = false;
+    let raw_btns = collect_active_buttons(snap);
+    for src in &raw_btns {
+        if src == "D-pad Left" && !frame.dpad_left_out {
+            continue;
+        }
+        if src == "D-pad Right" && !frame.dpad_right_out {
+            continue;
+        }
+        // Check turbo pulse for this button
+        if let Some(&hz) = cfg.turbo_hz.get(src) {
+            if hz > 0 {
+                let period_ms = (1000u64 / u64::from(hz)).max(20);
+                if (elapsed_ms % period_ms) >= (period_ms / 2) {
+                    continue;
+                }
+            }
+        }
+        // If mapped to a keyboard key in PC mode, skip sending raw gamepad press for it
+        if let Some(kb) = cfg.keyboard_bindings.get(src) {
+            if !kb.trim().is_empty() && !kb.eq_ignore_ascii_case("native") {
+                continue;
+            }
+        }
+        let target_btn = cfg.remaps.get(src).map(String::as_str).unwrap_or(src.as_str());
+        if target_btn.eq_ignore_ascii_case("disabled") {
+            continue;
+        }
+        if target_btn == "LT" {
+            if src != "LT" {
+                virtual_lt_override = true;
+            }
+            continue;
+        }
+        if target_btn == "RT" {
+            if src != "RT" {
+                virtual_rt_override = true;
+            }
+            continue;
+        }
+        out_mask |= button_mask_for(target_btn);
+    }
+
+    // Evaluate full Analog Studio DSP pipeline (10-pt spline, Radial/Axial/Hybrid DZ,
+    // Anti-DZ, Gate Morph, Rotation, Angle Snap, Smoothing, Sniper Scale, Auto-Sprint)
+    let axes = crate::pipeline::evaluate_analog_studio_frame(
+        snap,
+        cfg,
+        smooth,
+    );
+    if axes.auto_sprint_l3 {
+        out_mask |= button_mask_for("L3");
+    }
+
+    let lt_remapped_away = cfg
+        .remaps
+        .get("LT")
+        .map(|t| t != "LT")
+        .unwrap_or(false);
+    let rt_remapped_away = cfg
+        .remaps
+        .get("RT")
+        .map(|t| t != "RT")
+        .unwrap_or(false);
+
+    let lt_val = if virtual_lt_override {
+        255
+    } else if lt_remapped_away {
+        0
+    } else if cfg.rapid_trigger {
+        if frame.lt_digital_active { 255 } else { 0 }
+    } else {
+        let effective_lt = if cfg.analog_lt.is_some() && !cfg.raw_bypass {
+            axes.lt * 255.0
+        } else {
+            (frame.lt_effective_pct / 100.0) * 255.0
+        };
+        effective_lt.clamp(0.0, 255.0) as u8
+    };
+    let rt_val = if virtual_rt_override {
+        255
+    } else if rt_remapped_away {
+        0
+    } else if cfg.rapid_trigger {
+        if frame.rt_digital_active { 255 } else { 0 }
+    } else {
+        let effective_rt = if cfg.analog_rt.is_some() && !cfg.raw_bypass {
+            axes.rt * 255.0
+        } else {
+            (frame.rt_effective_pct / 100.0) * 255.0
+        };
+        effective_rt.clamp(0.0, 255.0) as u8
+    };
+
+    let thumb_lx = output_axis(axes.lx, cfg.g7_output_bits);
+    let thumb_ly = output_axis(axes.ly, cfg.g7_output_bits);
+    let thumb_rx = output_axis(axes.rx, cfg.g7_output_bits);
+    let thumb_ry = output_axis(axes.ry, cfg.g7_output_bits);
+
+    PadFrame { buttons: out_mask, triggers: [lt_val, rt_val], sticks: [thumb_lx,thumb_ly,thumb_rx,thumb_ry] }
+}
+
+#[cfg(target_os = "linux")]
+mod pad_bridge {
+    use super::*;
+    use voltgeist_transport::linux_pad::{Report, GameRoute};
+
+    pub struct Output {
+        pub target: GameRoute,
+        smooth: crate::pipeline::AnalogSmoothState,
+    }
+
+    impl Output {
+        pub fn connect(slot:u8,cfg:&PcModeConfig) -> Result<Self, String> {
+            let target = GameRoute::open(slot,cfg.hide_physical_pad,cfg.linux_rumble).map_err(|e| format!("Cannot create Linux virtual gamepad via /dev/uinput ({e})"))?;
+            Ok(Self { target, smooth: Default::default() })
+        }
+
+        pub fn submit(&mut self, snap: &XInputSnapshot, frame: &VirtualControllerFrame,
+            cfg: &PcModeConfig, muted: bool, elapsed_ms: u64) -> Result<(), String> {
+            let report = if muted {
+                self.smooth = Default::default();
+                Report::default()
+            } else {
+                let f = pad_frame(snap, frame, cfg, elapsed_ms, &mut self.smooth);
+                Report { buttons:f.buttons, sticks:f.sticks, triggers:f.triggers }
+            };
+            self.target.send(report).map_err(|e| format!("Linux gamepad output stopped ({e})"))
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
-mod vigem_bridge {
+mod pad_bridge {
     use super::*;
     use vigem_client::{Client, TargetId, XButtons, XGamepad, Xbox360Wired};
 
-    pub struct VirtualXboxPad {
+    pub struct Output {
         target: Xbox360Wired<Client>,
         pub virtual_slot_1based: Option<u8>,
         smooth_state: crate::pipeline::AnalogSmoothState,
     }
 
-    impl VirtualXboxPad {
+    impl Output {
         pub fn connect() -> Result<Self, String> {
             let client = Client::connect().map_err(|e| format!("ViGEmBus connect failed: {e:?}"))?;
             let mut target = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
@@ -555,6 +752,11 @@ mod vigem_bridge {
                 .get_user_index()
                 .ok()
                 .map(|idx| (idx as u8).saturating_add(1));
+            if !matches!(virtual_slot_1based, Some(1..=4)) {
+                let _ = target.unplug();
+                return Err("Virtual player index unavailable".into());
+            }
+            voltgeist_transport::xinput::set_virtual_slot(virtual_slot_1based);
             Ok(Self {
                 target,
                 virtual_slot_1based,
@@ -569,113 +771,15 @@ mod vigem_bridge {
             cfg: &PcModeConfig,
             muted: bool,
             elapsed_ms: u64,
-        ) {
+        ) -> Result<(), String> {
             if muted {
-                let _ = self.target.update(&XGamepad::default());
-                return;
+                self.smooth_state = Default::default();
+                return self.target.update(&XGamepad::default()).map_err(|e| format!("ViGEmBus reset failed ({e:?})"));
             }
 
-            let mut out_mask: u16 = 0;
-            let mut virtual_lt_override = false;
-            let mut virtual_rt_override = false;
-            let raw_btns = collect_active_buttons(snap);
-            for src in &raw_btns {
-                if src == "D-pad Left" && !frame.dpad_left_out {
-                    continue;
-                }
-                if src == "D-pad Right" && !frame.dpad_right_out {
-                    continue;
-                }
-                // Check turbo pulse for this button
-                if let Some(&hz) = cfg.turbo_hz.get(src) {
-                    if hz > 0 {
-                        let period_ms = (1000u64 / u64::from(hz)).max(20);
-                        if (elapsed_ms % period_ms) >= (period_ms / 2) {
-                            continue;
-                        }
-                    }
-                }
-                // If mapped to a keyboard key in PC mode, skip sending raw gamepad press for it
-                if let Some(kb) = cfg.keyboard_bindings.get(src) {
-                    if !kb.trim().is_empty() && !kb.eq_ignore_ascii_case("native") {
-                        continue;
-                    }
-                }
-                let target_btn = cfg.remaps.get(src).map(String::as_str).unwrap_or(src.as_str());
-                if target_btn.eq_ignore_ascii_case("disabled") {
-                    continue;
-                }
-                if target_btn == "LT" {
-                    if src != "LT" {
-                        virtual_lt_override = true;
-                    }
-                    continue;
-                }
-                if target_btn == "RT" {
-                    if src != "RT" {
-                        virtual_rt_override = true;
-                    }
-                    continue;
-                }
-                out_mask |= button_mask_for(target_btn);
-            }
-
-            // Evaluate full Analog Studio DSP pipeline (10-pt spline, Radial/Axial/Hybrid DZ,
-            // Anti-DZ, Gate Morph, Rotation, Angle Snap, Smoothing, Sniper Scale, Auto-Sprint)
-            let axes = crate::pipeline::evaluate_analog_studio_frame(
-                snap,
-                cfg,
-                &mut self.smooth_state,
-            );
-            if axes.auto_sprint_l3 {
-                out_mask |= button_mask_for("L3");
-            }
-
-            let lt_remapped_away = cfg
-                .remaps
-                .get("LT")
-                .map(|t| t != "LT")
-                .unwrap_or(false);
-            let rt_remapped_away = cfg
-                .remaps
-                .get("RT")
-                .map(|t| t != "RT")
-                .unwrap_or(false);
-
-            let lt_val = if virtual_lt_override {
-                255
-            } else if lt_remapped_away {
-                0
-            } else if cfg.rapid_trigger {
-                if frame.lt_digital_active { 255 } else { 0 }
-            } else {
-                let effective_lt = if cfg.analog_lt.is_some() && !cfg.raw_bypass {
-                    axes.lt * 255.0
-                } else {
-                    (frame.lt_effective_pct / 100.0) * 255.0
-                };
-                effective_lt.clamp(0.0, 255.0) as u8
-            };
-            let rt_val = if virtual_rt_override {
-                255
-            } else if rt_remapped_away {
-                0
-            } else if cfg.rapid_trigger {
-                if frame.rt_digital_active { 255 } else { 0 }
-            } else {
-                let effective_rt = if cfg.analog_rt.is_some() && !cfg.raw_bypass {
-                    axes.rt * 255.0
-                } else {
-                    (frame.rt_effective_pct / 100.0) * 255.0
-                };
-                effective_rt.clamp(0.0, 255.0) as u8
-            };
-
-            let thumb_lx = (axes.lx.clamp(-1.0, 1.0) * 32767.0).clamp(-32768.0, 32767.0) as i16;
-            let thumb_ly = (axes.ly.clamp(-1.0, 1.0) * 32767.0).clamp(-32768.0, 32767.0) as i16;
-            let thumb_rx = (axes.rx.clamp(-1.0, 1.0) * 32767.0).clamp(-32768.0, 32767.0) as i16;
-            let thumb_ry = (axes.ry.clamp(-1.0, 1.0) * 32767.0).clamp(-32768.0, 32767.0) as i16;
-
+            let PadFrame { buttons: out_mask, triggers:[lt_val,rt_val],
+                sticks:[thumb_lx,thumb_ly,thumb_rx,thumb_ry] } =
+                pad_frame(snap, frame, cfg, elapsed_ms, &mut self.smooth_state);
             let report = XGamepad {
                 buttons: XButtons { raw: out_mask },
                 left_trigger: lt_val,
@@ -685,14 +789,15 @@ mod vigem_bridge {
                 thumb_rx,
                 thumb_ry,
             };
-            let _ = self.target.update(&report);
+            self.target.update(&report).map_err(|e| format!("ViGEmBus output stopped ({e:?})"))
         }
     }
 
-    impl Drop for VirtualXboxPad {
+    impl Drop for Output {
         fn drop(&mut self) {
             let _ = self.target.update(&XGamepad::default());
             let _ = self.target.unplug();
+            voltgeist_transport::xinput::set_virtual_slot(None);
         }
     }
 }
@@ -738,6 +843,10 @@ impl PcModeRuntime {
         }
     }
 
+    pub fn running_for(&self, slot: u8) -> bool {
+        self.is_running() && self.active_slot == slot
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
@@ -746,6 +855,7 @@ impl PcModeRuntime {
         self.stop();
         self.active_slot = slot_index.clamp(1, 4);
         self.update_config(cfg);
+        if let Ok(mut n) = self.status_note.lock() { n.clear(); }
         self.stop_flag.store(false, Ordering::SeqCst);
         self.running.store(true, Ordering::SeqCst);
 
@@ -788,8 +898,10 @@ impl PcModeRuntime {
             let mut pc_pause_fired = false;
             let mut pc_suspended = false;
 
-            #[cfg(target_os = "windows")]
-            let mut virtual_pad: Option<vigem_bridge::VirtualXboxPad> = None;
+            #[cfg(any(windows, target_os = "linux"))]
+            let mut virtual_pad: Option<pad_bridge::Output> = None;
+            #[cfg(any(windows, target_os = "linux"))]
+            let mut next_attempt = Instant::now();
 
             let release_all_mouse = |held: &mut BTreeMap<String, String>| {
                 for (_, act) in held.iter() {
@@ -815,18 +927,21 @@ impl PcModeRuntime {
                     .lock()
                     .map(|g| g.clone())
                     .unwrap_or_default();
-                engine.set_config(cfg.clone());
+                // Do not open a driver probe on every polling tick.
+                engine.config = cfg.clone();
 
-                // Manage ViGEmBus virtual Xbox 360 pad lifecycle when PC Mode is enabled
-                #[cfg(target_os = "windows")]
+                // Windows targets reserve a slot before polling. Linux needs a live source first.
+                #[cfg(windows)]
                 {
-                    if cfg.enabled && virtual_pad.is_none() {
-                        match vigem_bridge::VirtualXboxPad::connect() {
+                    if cfg.enabled && virtual_pad.is_none() && now >= next_attempt {
+                        next_attempt = now + Duration::from_secs(3);
+                        match pad_bridge::Output::connect() {
                             Ok(pad) => {
                                 vigem_connected.store(true, Ordering::SeqCst);
                                 if let Ok(mut n) = status_note.lock() {
                                     *n = format!(
-                                        "Live ViGEmBus Xbox 360 active ({} Hz) + SendInput ready",
+                                        "{} active ({} Hz requested)",
+                                        if cfg!(target_os="linux") {"Linux uinput gamepad"} else {"ViGEmBus Xbox 360"},
                                         cfg.polling_hz
                                     );
                                 }
@@ -835,12 +950,13 @@ impl PcModeRuntime {
                             Err(err) => {
                                 vigem_connected.store(false, Ordering::SeqCst);
                                 if let Ok(mut n) = status_note.lock() {
-                                    *n = format!("SendInput Keyboard/Mouse active ({err})");
+                                    *n = err;
                                 }
                             }
                         }
                     } else if !cfg.enabled && virtual_pad.is_some() {
                         virtual_pad = None;
+                        if let Ok(mut n) = status_note.lock() { n.clear(); }
                         vigem_connected.store(false, Ordering::SeqCst);
                     }
                 }
@@ -850,7 +966,7 @@ impl PcModeRuntime {
                 #[cfg(not(target_os = "windows"))]
                 let virtual_slot_exclude: Option<u8> = None;
 
-                // Resolve physical XInput controller slot (honors manual Mouse sourceSlot or auto-finds live slot)
+                // Resolve physical XInput controller slot (only use an explicit override or the selected player)
                 let wanted_slot = match cfg.mouse_source_slot.as_str() {
                     "XInput 1" => Some(1u8),
                     "XInput 2" => Some(2u8),
@@ -858,27 +974,58 @@ impl PcModeRuntime {
                     "XInput 4" => Some(4u8),
                     _ => None,
                 };
-                let snap = if let Some(manual) = wanted_slot {
-                    poll_xinput_slot(manual)
+                let snap = if let Some(slot) = cfg.x01_slot {
+                    voltgeist_transport::x01::snapshot(slot).unwrap_or_else(|| XInputSnapshot::disconnected(slot))
                 } else {
-                    let s = if virtual_slot_exclude != Some(preferred_slot) {
-                        poll_xinput_slot(preferred_slot)
+                    let slot = wanted_slot.unwrap_or(preferred_slot);
+                    if virtual_slot_exclude == Some(slot) {
+                        XInputSnapshot::disconnected(slot)
                     } else {
-                        XInputSnapshot::disconnected(preferred_slot)
-                    };
-                    if s.connected {
-                        s
-                    } else {
-                        find_first_connected_slot(virtual_slot_exclude).unwrap_or(s)
+                        poll_xinput_slot(slot)
                     }
                 };
 
+                #[cfg(target_os="linux")]
+                {
+                    let active=cfg.enabled && snap.connected && !pc_suspended;
+                    if virtual_pad.as_ref().is_some_and(|p| !active || !p.target.current(snap.slot_index,cfg.hide_physical_pad,cfg.linux_rumble)){
+                        virtual_pad=None;
+                        next_attempt=now;
+                        vigem_connected.store(false,Ordering::SeqCst);
+                        if let Ok(mut n)=status_note.lock(){
+                            *n=if pc_suspended{"Paused · physical input restored".into()}else{"Waiting for a controller".into()};
+                        }
+                    }
+                    if active && virtual_pad.is_none() && now>=next_attempt {
+                        next_attempt=now+Duration::from_secs(3);
+                        let note=match pad_bridge::Output::connect(snap.slot_index,&cfg){
+                            Ok(pad)=>{
+                                let note=pad.target.description();
+                                virtual_pad=Some(pad);
+                                vigem_connected.store(true,Ordering::SeqCst);
+                                note
+                            }
+                            Err(e)=>e,
+                        };
+                        if let Ok(mut n)=status_note.lock(){*n=note;}
+                    }
+                }
                 let frame = engine.process_snapshot(&snap, (0.0, 0.0));
                 frames_processed.fetch_add(1, Ordering::Relaxed);
 
                 if !snap.connected {
+                    #[cfg(any(windows, target_os = "linux"))]
+                    if let Some(ref mut pad) = virtual_pad {
+                        if let Err(reason) = pad.submit(&snap, &frame, &cfg, true, elapsed_ms) {
+                            virtual_pad = None;
+                            vigem_connected.store(false, Ordering::SeqCst);
+                            if let Ok(mut n) = status_note.lock() { *n = reason; }
+                        }
+                    }
                     release_all_mouse(&mut held_mouse_actions);
                     release_all_kb(&mut held_kb_bindings);
+                    #[cfg(target_os="linux")]
+                    win_input::prepare(false);
                     if let Ok(mut lf) = last_frame.lock() {
                         *lf = Some(frame);
                     }
@@ -916,7 +1063,9 @@ impl PcModeRuntime {
                     pc_pause_fired = false;
                 }
 
-                let effective_mouse_on = mouse_chord_override.unwrap_or(cfg.mouse_enabled);
+                let effective_mouse_on = mouse_chord_override.unwrap_or(cfg.mouse_enabled) && !(cfg!(target_os="linux") && pc_suspended);
+                #[cfg(target_os="linux")]
+                if effective_mouse_on || (cfg.enabled && !pc_suspended && !cfg.keyboard_bindings.is_empty()){win_input::prepare(true);}
 
                 // 1. LIVE MOUSE MODE (Pointer + Scroll + Buttons + Media + Precision Hold)
                 if effective_mouse_on {
@@ -967,9 +1116,12 @@ impl PcModeRuntime {
                     // Release mouse actions for buttons no longer held
                     let released: Vec<String> = held_mouse_actions
                         .keys()
-                        .filter(|b| !active_btns.contains(*b))
+                        .filter(|b| !active_btns.contains(*b)
+                            || cfg.mouse_turbo_rates.get(*b).copied().unwrap_or(0)>0
+                            || cfg.mouse_mappings.get(*b)!=held_mouse_actions.get(*b))
                         .cloned()
                         .collect();
+                    mouse_turbo_next.retain(|btn,_|active_btns.contains(btn));
                     for btn in released {
                         if let Some(act) = held_mouse_actions.remove(&btn) {
                             let sent = dispatch_mouse_action(&act, false);
@@ -1095,15 +1247,17 @@ impl PcModeRuntime {
                     prev_kb_buttons.clear();
                 }
 
-                // 3. LIVE ViGEmBus VIRTUAL XBOX 360 REPORT
-                #[cfg(target_os = "windows")]
+                #[cfg(target_os="linux")]
+                if !effective_mouse_on && (!cfg.enabled || pc_suspended || cfg.keyboard_bindings.is_empty()){win_input::prepare(false);}
+                #[cfg(any(windows,target_os="linux"))]
                 if let Some(ref mut vpad) = virtual_pad {
-                    let mute_virtual = effective_mouse_on;
-                    if pc_suspended {
-                        // Pass through neutral/raw when suspended
-                        vpad.submit(&snap, &frame, &PcModeConfig::default(), mute_virtual, elapsed_ms);
-                    } else {
-                        vpad.submit(&snap, &frame, &cfg, mute_virtual, elapsed_ms);
+                    let passthrough = pc_suspended.then(PcModeConfig::default);
+                    let effective = passthrough.as_ref().unwrap_or(&cfg);
+                    if let Err(reason) = vpad.submit(&snap, &frame, effective, effective_mouse_on, elapsed_ms) {
+                        virtual_pad = None;
+                        next_attempt = now + Duration::from_secs(3);
+                        vigem_connected.store(false, Ordering::SeqCst);
+                        if let Ok(mut n) = status_note.lock() { *n = reason; }
                     }
                 }
 
@@ -1121,10 +1275,11 @@ impl PcModeRuntime {
 
             release_all_mouse(&mut held_mouse_actions);
             release_all_kb(&mut held_kb_bindings);
+            #[cfg(any(windows, target_os = "linux"))]
+            drop(virtual_pad);
+            vigem_connected.store(false, Ordering::SeqCst);
             #[cfg(target_os = "windows")]
             {
-                drop(virtual_pad);
-                vigem_connected.store(false, Ordering::SeqCst);
                 unsafe {
                     win_input::timeEndPeriod(1);
                 }
@@ -1169,11 +1324,11 @@ impl PcModeRuntime {
             vigembus_detected: probe.vigembus_installed || self.vigem_connected.load(Ordering::SeqCst),
             last_frame: last,
             message: if is_running {
-                if !note.is_empty() && !note.contains("stopped") {
+                if !note.is_empty() {
                     note
                 } else {
                     format!(
-                        "Live runtime active on P{} ({} Hz · ViGEmBus + Win32 SendInput)",
+                        "Live runtime active on P{} ({} Hz requested)",
                         self.active_slot, cfg.polling_hz
                     )
                 }
@@ -1193,6 +1348,26 @@ impl Drop for PcModeRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_output_applies_remaps_turbo_trigger_and_axis_depth() {
+        let mut cfg=PcModeConfig::default();
+        cfg.raw_bypass=true;
+        cfg.g7_output_bits=Some(12);
+        cfg.remaps.insert("A".into(),"Y".into());
+        cfg.remaps.insert("B".into(),"RT".into());
+        cfg.turbo_hz.insert("A".into(),10);
+        let mut snap=XInputSnapshot::disconnected(1);
+        snap.connected=true;
+        snap.left_stick_x=0.333;
+        snap.pressed_buttons=vec!["A".into(),"B".into()];
+        let frame=PcModeEngine::new().process_snapshot(&snap,(0.,0.));
+        let sample=|t|pad_frame(&snap,&frame,&cfg,t,&mut Default::default());
+        assert_eq!(sample(0).buttons,0x8000);
+        assert_eq!(sample(75).buttons,0);
+        assert_eq!(sample(0).triggers,[0,255]);
+        assert_eq!(sample(0).sticks[0],output_axis(0.333,Some(12)));
+    }
 
     #[test]
     fn parses_keyboard_and_combo_bindings_to_virtual_keys() {

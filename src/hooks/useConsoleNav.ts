@@ -177,7 +177,20 @@ export function useConsoleNav(handlers: NavHandlers): void {
 
             // When Focus Mode is active, record button state so releasing Focus Mode never fires a stale edge,
             // but do NOT trigger any menu navigation (A/B/X/Y/LB/RB/D-Pad/Guide).
-            if (!ref.current.gamepadDisabled) {
+            const sheet = pad.buttons.some((_,i)=>edge(i)) ? document.querySelector<HTMLDialogElement>("dialog.vg-sheet[open]") : null;
+            const news = edge(13) && document.querySelector<HTMLButtonElement>("[data-testid='news-edge']");
+            if (!ref.current.gamepadDisabled && sheet) {
+              const target = sheet.contains(document.activeElement)?document.activeElement as HTMLElement:sheet;
+              const press = (key:string) => (target ?? sheet).dispatchEvent(new KeyboardEvent("keydown",{ key,bubbles:true,cancelable:true }));
+              if(edge(0) && target!==sheet) target?.click();
+              if(edge(1)) dispatchEscapeLayer();
+              if(edge(12)) press("ArrowUp");
+              if(edge(13)) press("ArrowDown");
+              if(edge(14)||edge(4)) press("ArrowLeft");
+              if(edge(15)||edge(5)) press("ArrowRight");
+            } else if (!ref.current.gamepadDisabled && news && edge(13) && !document.querySelector("[aria-modal='true'],[role='dialog'],dialog[open],.ps5-blade")) {
+              news.click();
+            } else if (!ref.current.gamepadDisabled) {
               if (edge(14)) ref.current.onLeft?.();
               if (edge(15)) ref.current.onRight?.();
               if (edge(0)) ref.current.onEnter?.();

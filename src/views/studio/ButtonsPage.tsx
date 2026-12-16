@@ -1,3 +1,5 @@
+import {useLiveGamepad} from "../../hooks/useLiveGamepad";
+import {hasDockViews} from "../../lib/eightbitdoModels";
 import { useEffect, useMemo, useState } from "react";
 import type { PlayerSlot } from "../../bridge";
 import { playCue } from "../../audio";
@@ -28,7 +30,9 @@ export function ButtonsPage({ slot, config, variant, onChange, onOpenMacroSlot }
   const [tryMode, setTryMode] = useState(false);
   const [allAssignmentsOpen, setAllAssignmentsOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [livePressed, setLivePressed] = useState<string[]>([]);
+  const pad=useLiveGamepad(slot.slot_index,tryMode || listenMode,24);
+  const livePressed=useMemo(()=>[...pad.pressedButtons.filter(b=>FRONT_BUTTON_LIST.includes(b)),
+    ...(pad.lt>.5?["LT"]:[]),...(pad.rt>.5?["RT"]:[])],[pad]);
 
   useEscapeLayer(listenMode, () => setListenMode(false));
   useEscapeLayer(allAssignmentsOpen, () => setAllAssignmentsOpen(false));
@@ -45,39 +49,11 @@ export function ButtonsPage({ slot, config, variant, onChange, onOpenMacroSlot }
   }, [slot.macro_slots]);
 
   useEffect(() => {
-    if (!tryMode && !listenMode) {
-      setLivePressed([]);
-      return;
-    }
-    const MAP: [number, string][] = [
-      [0, "A"], [1, "B"], [2, "X"], [3, "Y"],
-      [4, "LB"], [5, "RB"], [6, "LT"], [7, "RT"],
-      [8, "View"], [9, "Menu"], [10, "L3"], [11, "R3"],
-      [12, "D-pad Up"], [13, "D-pad Down"], [14, "D-pad Left"], [15, "D-pad Right"],
-    ];
-    let raf = 0;
-    const poll = () => {
-      const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
-      const down: string[] = [];
-      for (const pad of pads) {
-        if (!pad) continue;
-        for (const [idx, name] of MAP) {
-          if (pad.buttons[idx]?.pressed) down.push(name);
-        }
-      }
-      setLivePressed(down);
-      if (listenMode && down.length > 0) {
-        const picked = down[0];
-        playCue("enter");
-        assignMapping(selectedBtn, picked);
-        setListenMode(false);
-        return;
-      }
-      raf = requestAnimationFrame(poll);
-    };
-    raf = requestAnimationFrame(poll);
-    return () => cancelAnimationFrame(raf);
-  }, [tryMode, listenMode, selectedBtn]);
+    if (!listenMode || !livePressed.length) return;
+    playCue("enter");
+    assignMapping(selectedBtn,livePressed[0]);
+    setListenMode(false);
+  }, [listenMode,selectedBtn,livePressed]);
 
   const currentTarget = config.remaps[selectedBtn] ?? selectedBtn;
   const isRemapped = currentTarget !== selectedBtn;
@@ -288,7 +264,7 @@ export function ButtonsPage({ slot, config, variant, onChange, onOpenMacroSlot }
                   color: side === "rear" ? "#0B162C" : "#A9B6C8",
                 }}
               >
-                Back
+                {hasDockViews(slot.model_id)?"Top":"Back"}
               </button>
             </div>
           </div>

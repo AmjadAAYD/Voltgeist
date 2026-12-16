@@ -17,18 +17,18 @@ export function stamp(tag){
  const config=json('src-tauri/tauri.conf.json')
  const replacement=new Map()
  // Change version labels only. Numeric calibration and historical tests stay untouched.
+ const updater='crates/voltgeist-protocol/src/updater.rs'
+ const source=fs.readFileSync(updater,'utf8')
+ const previous=source.match(/pub const CURRENT_APP_VERSION: &str = "([^"]+)";/)?.[1]
+ if(!previous)throw Error('Review updater version')
  const fields=['src/bridge.ts','src/views/ToolsHubView.tsx','src/views/ps5/PS5SettingsView.tsx','src-tauri/src/lib.rs']
  for(const file of fields){
   const src=fs.readFileSync(file,'utf8')
-  if(!src.includes('0.028'))throw Error('Review version fields in '+file)
+  if(!src.includes(previous))throw Error('Review version fields in '+file)
   // Restrict replacements to labels and version strings, never tuning values.
-  replacement.set(file,src.replace(/(?<=[V"/])0\.028(?=["' )\u00a0]|$)/g,publicVersion))
+  replacement.set(file,src.replace(/(?<=[V"/])\d+\.\d+(?:\.\d+)?(?=["' )\u00a0]|$)/g,value=>value===previous?publicVersion:value))
  }
- const updater='crates/voltgeist-protocol/src/updater.rs'
- const source=fs.readFileSync(updater,'utf8')
- const line='pub const CURRENT_APP_VERSION: &str = "0.028";'
- if(!source.includes(line))throw Error('Review the updater version field')
- replacement.set(updater,source.replace(line,line.replace('0.028',publicVersion)))
+ replacement.set(updater,source.replace('CURRENT_APP_VERSION: &str = "'+previous+'"','CURRENT_APP_VERSION: &str = "'+publicVersion+'"'))
  config.version=version
  config.bundle.windows.wix.version=binary
  replacement.set('src-tauri/tauri.conf.json',JSON.stringify(config,null,2)+'\n')

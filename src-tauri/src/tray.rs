@@ -30,6 +30,7 @@ fn base_tray_icon_rgba() -> Option<&'static (Vec<u8>, u32, u32)> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrayStatusUpdate {
+    pub tab_percent: Option<u8>,
     pub controller_name: String,
     pub connected: bool,
     pub transport: String,
@@ -47,6 +48,7 @@ impl Default for TrayStatusUpdate {
             controller_name: "EasySMX Controller".into(),
             connected: false,
             transport: "Offline".into(),
+            tab_percent: None,
             battery_pct: None,
             charging: false,
             profile_slot: 1,
@@ -377,7 +379,7 @@ pub fn refresh_tray_and_taskbar(
     // Set the Windows Taskbar icon once and update ITaskbarList3 battery progress / low-battery state
     if let Some(win) = app.get_webview_window("main") {
         if !ctrl.window_icon_initialized.swap(true, Ordering::SeqCst) {
-            if let Some(img) = build_dynamic_tray_image(true, None, false) {
+            if let Some(img) = app.default_window_icon().cloned() {
                 let _ = win.set_icon(img);
             }
         }
@@ -388,6 +390,7 @@ pub fn refresh_tray_and_taskbar(
                 update.connected,
                 update.battery_pct,
                 update.charging,
+                update.tab_percent,
             );
         }
     }
@@ -490,6 +493,7 @@ mod tests {
             controller_name: "EasySMX X20 Pro".into(),
             connected: true,
             transport: "Bluetooth".into(),
+            tab_percent: None,
             battery_pct: Some(82),
             charging: false,
             profile_slot: 1,

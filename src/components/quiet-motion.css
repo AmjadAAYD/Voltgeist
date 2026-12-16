@@ -1,0 +1,446 @@
+.vg-motion-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+  gap: 16px;
+  padding: 18px 0;
+}
+.vg-motion-choice {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+  align-content: start;
+  border: 1px solid #ffffff1f;
+  border-radius: 20px;
+  background: linear-gradient(140deg, #ffffff09, #ffffff03);
+  padding: 15px 17px 18px;
+}
+.vg-motion-choice header,
+.vg-motion-line,
+.vg-motion-level {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.vg-motion-choice header {
+  font-weight: 550;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.vg-motion-choice button {
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-content: center;
+  color: #e3e6eb;
+  background: #ffffff0a;
+  border: 1px solid #fff2;
+  cursor: pointer;
+}
+.vg-motion-choice button:hover {
+  background: #ffffff21;
+}
+.vg-motion-choice :is(button, input, select):focus-visible {
+  outline: 2px solid #deedff;
+  outline-offset: 2px;
+}
+.vg-motion-choice p {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #c3cad5;
+  margin: 0;
+  min-height: 2.9em;
+}
+.vg-motion-level {
+  color: #d6dbe4;
+  font-size: 13px;
+}
+.vg-motion-level input {
+  min-width: 64px;
+  flex: 1;
+  accent-color: #e9ebf3;
+  cursor: pointer;
+}
+.vg-motion-level output {
+  font-variant-numeric: tabular-nums;
+  width: 3.1em;
+  text-align: end;
+}
+.vg-motion-choice select {
+  flex: 1;
+  min-width: 0;
+  color: white;
+  background: #ffffff0e;
+  border: 1px solid #ffffff36;
+  border-radius: 25px;
+  padding: 6px 14px;
+  text-align: center;
+  font: inherit;
+  cursor: pointer;
+}
+.vg-motion-choice option {
+  color: white;
+  background: #252932;
+}
+.vg-motion-sample {
+  height: clamp(84px, 13vh, 151px);
+  border-radius: 13px;
+  border: 1px solid #fff1;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 40% 16%, #30343b, #11141a);
+  overflow: hidden;
+}
+.vg-motion-sample span {
+  font-size: 13px;
+  color: #dadce3;
+}
+.quiet-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+  isolation: isolate;
+  transition: opacity 0.15s;
+  animation: vg-fade-light 0.52s ease-out;
+}
+.quiet-light > div {
+  position: absolute;
+  inset: -14%;
+  animation: var(--path, vg-spotlight) var(--period, 21s)
+    cubic-bezier(0.45, 0.04, 0.55, 0.96) infinite alternate;
+}
+.quiet-light > div + div {
+  animation-duration: var(--period2, 29s);
+  animation-direction: alternate-reverse;
+}
+.quiet-light[data-style="Spotlight"] > div:first-child {
+  background: radial-gradient(
+    ellipse 28% 48% at 46% 39%,
+    #f0f4ff63,
+    #c7dbff19 55%,
+    transparent
+  );
+}
+.quiet-light[data-style="Spotlight"] > div + div {
+  background: radial-gradient(
+    ellipse 36% 55% at 64% 48%,
+    #f1f5ff23,
+    transparent
+  );
+  --period2: 32s;
+}
+.quiet-light[data-style="Silver tide"] {
+  --path: vg-tide-lower;
+  --period: 16s;
+}
+.quiet-light[data-style="Silver tide"] > div {
+  background: radial-gradient(
+    ellipse 78% 37% at 47% 102%,
+    transparent 60%,
+    #c6dbf92b 79%,
+    #e5ecff69 81%,
+    #c7d8fa13 84%,
+    transparent
+  );
+}
+.quiet-light[data-style="Silver tide"] > div + div {
+  background: radial-gradient(
+    ellipse 63% 49% at 35% 108%,
+    transparent 50%,
+    #d4e5ff39 74%,
+    #d4e5ff16 76%,
+    transparent
+  );
+}
+.quiet-light[data-style="Soft prism"] {
+  --path: vg-prism;
+  --period: 25s;
+}
+.quiet-light[data-style="Soft prism"] > div {
+  transform-origin: 55% 0;
+  background: linear-gradient(
+    116deg,
+    transparent 29%,
+    #c2d6ff2b 38%,
+    #e0e9ff0c 38.3%,
+    transparent 48%,
+    #f2fbff30 53%,
+    transparent 53.3%
+  );
+}
+.quiet-light[data-style="Soft prism"] > div + div {
+  background: linear-gradient(
+    109deg,
+    transparent 43%,
+    #ecdaf627 52%,
+    transparent 52.4%,
+    #bee6ea16 60%,
+    transparent 68%
+  );
+}
+.quiet-light[data-style="Dawn"] {
+  --path: vg-dawn;
+  --period: 23s;
+}
+.quiet-light[data-style="Dawn"] > div {
+  background: radial-gradient(
+    ellipse 59% 47% at 70% 84%,
+    #ffd6a95a,
+    #e795721a 44%,
+    transparent
+  );
+}
+.quiet-light[data-style="Dawn"] > div + div {
+  background: radial-gradient(
+    ellipse 80% 13% at 68% 82%,
+    #fff6cc37,
+    transparent
+  );
+  --period2: 33s;
+}
+.quiet-light[data-style="Satin"] {
+  --path: vg-satin;
+  --period: 24s;
+}
+.quiet-light[data-style="Satin"] > div {
+  background: linear-gradient(
+    144deg,
+    transparent 20%,
+    #e4edff32 42%,
+    #ffffff0a 55%,
+    transparent 64%,
+    #d8e4f32a 75%,
+    transparent 84%
+  );
+}
+.quiet-light[data-style="Satin"] > div + div {
+  background: linear-gradient(
+    153deg,
+    transparent 28%,
+    #e4edff22 40%,
+    #080b1680 54%,
+    transparent 74%
+  );
+}
+.quiet-light[data-style="Eclipse"] {
+  --path: vg-eclipse;
+  --period: 30s;
+}
+.quiet-light[data-style="Eclipse"] > div {
+  background: radial-gradient(
+    circle at 65% 46%,
+    transparent 16%,
+    #d9e7ff69 17%,
+    #b2b3f321 21%,
+    transparent 32%
+  );
+}
+.quiet-light[data-style="Eclipse"] > div + div {
+  background: radial-gradient(
+    circle at 65% 46%,
+    #070b1290 15%,
+    transparent 21%
+  );
+  --period2: 20s;
+}
+.quiet-light[data-style="North light"] {
+  --path: vg-north;
+  --period: 22s;
+}
+.quiet-light[data-style="North light"] > div {
+  background: radial-gradient(
+    ellipse 58% 43% at 46% -4%,
+    transparent 12%,
+    #9edbd043 58%,
+    #b7ece825 63%,
+    transparent 92%
+  );
+}
+.quiet-light[data-style="North light"] > div + div {
+  background: radial-gradient(
+    ellipse 54% 32% at 67% 1%,
+    transparent 24%,
+    #98caff3b 63%,
+    transparent 95%
+  );
+}
+.quiet-light[data-style="Glide"] {
+  --path: vg-pass;
+  --period: 31s;
+}
+.quiet-light[data-style="Glide"] > div {
+  background: linear-gradient(
+    105deg,
+    transparent 38%,
+    #ffffff11 44%,
+    #f3f3ff36 49.5%,
+    #ffffff1c 50%,
+    transparent 61%
+  );
+}
+.quiet-light[data-style="Glide"] > div + div {
+  display: none;
+}
+.quiet-light[data-style="Mist"] {
+  --path: vg-mist;
+  --period: 29s;
+}
+.quiet-light[data-style="Mist"] > div {
+  background:
+    radial-gradient(ellipse 37% 31% at 32% 69%, #e4eaff42, transparent),
+    radial-gradient(ellipse 35% 45% at 80% 34%, #dcd1ff34, transparent);
+}
+.quiet-light[data-style="Mist"] > div + div {
+  background: radial-gradient(
+    ellipse 40% 38% at 52% 55%,
+    #bde5f531,
+    transparent
+  );
+  --period2: 18s;
+}
+.quiet-light[data-style="Beacon"] {
+  --path: vg-beacon;
+  --period: 27s;
+}
+.quiet-light[data-style="Beacon"] > div {
+  background: conic-gradient(
+    from 148deg at 72% 3%,
+    transparent,
+    #d8e4ff32 16deg,
+    #e0ebff21 23deg,
+    transparent 43deg
+  );
+  transform-origin: 72% 3%;
+}
+.quiet-light[data-style="Beacon"] > div + div {
+  background: radial-gradient(
+    ellipse 31% 28% at 72% 12%,
+    #dbf0ff35,
+    transparent
+  );
+  --period2: 14s;
+}
+.vg-motion-sample .quiet-light > div {
+  animation-duration: 7s;
+  animation-delay: -2.5s;
+}
+.vg-motion-sample .quiet-light > div + div {
+  animation-duration: 10s;
+}
+.quiet-light[data-still="true"] > div {
+  display: none;
+}
+@keyframes vg-fade-light {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes vg-spotlight {
+  0% {
+    transform: translate(-19%, 8%);
+  }
+  55% {
+    transform: translate(3%, -7%);
+  }
+  100% {
+    transform: translate(22%, 5%);
+  }
+}
+@keyframes vg-tide-lower {
+  from {
+    transform: translate(-6%, 6%) rotate(4deg);
+  }
+  to {
+    transform: translate(7%, -10%) rotate(-6deg);
+  }
+}
+@keyframes vg-prism {
+  from {
+    transform: rotate(-7deg) scaleX(0.85);
+  }
+  to {
+    transform: rotate(10deg) scaleX(1.16);
+  }
+}
+@keyframes vg-dawn {
+  from {
+    transform: translateY(9%);
+    opacity: 0.53;
+  }
+  to {
+    transform: translateY(-13%);
+    opacity: 1;
+  }
+}
+@keyframes vg-satin {
+  from {
+    transform: translate(-4%, 8%) skewX(7deg);
+  }
+  to {
+    transform: translate(5%, -10%) skewX(-9deg);
+  }
+}
+@keyframes vg-eclipse {
+  from {
+    transform: translate(-5%, -4%) scale(0.95);
+  }
+  to {
+    transform: translate(4%, 6%) scale(1.12);
+  }
+}
+@keyframes vg-north {
+  from {
+    transform: translate(-12%, 1%) skewY(-7deg);
+  }
+  50% {
+    transform: translate(0, 5%) skewY(0deg);
+  }
+  to {
+    transform: translate(15%, 0%) skewY(8deg);
+  }
+}
+@keyframes vg-pass {
+  from {
+    transform: translateX(-47%);
+  }
+  to {
+    transform: translateX(47%);
+  }
+}
+@keyframes vg-mist {
+  from {
+    transform: translate(-10%, -4%) scale(1.09);
+  }
+  50% {
+    transform: translate(0, 7%) scale(0.9);
+  }
+  to {
+    transform: translate(11%, -9%) scale(1.06);
+  }
+}
+@keyframes vg-beacon {
+  from {
+    transform: rotate(-17deg);
+  }
+  to {
+    transform: rotate(32deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiet-light,
+  .quiet-light > div {
+    animation: none;
+    transition: none;
+  }
+}
+
+.vg-motion-sample .hz-living-atmo {
+  --atmo-accent: #e1af5b;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vg-motion-sample .hz-atmo-layer { animation: none; }
+}

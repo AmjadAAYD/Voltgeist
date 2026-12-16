@@ -585,6 +585,14 @@ pub fn derive_uid_from_spki(spki_der: &[u8]) -> String {
     format!("X20-{}-{}", &hex[0..4], &hex[4..8])
 }
 
+pub(crate) fn vault_matches_key(mat: &VaultKeyMaterial) -> bool {
+    let Ok(raw) = B64.decode(&mat.private_key_pkcs8_b64) else {return false};
+    let Ok(d) = decode_pkcs8_p256_scalar(&raw) else {return false};
+    let Some((x,y)) = JacobianPoint::from_affine(GX,GY).scalar_mul(d).to_affine() else {return false};
+    let public = encode_spki_p256(&u256_to_be(x), &u256_to_be(y));
+    derive_uid_from_spki(&public) == mat.uid && B64.encode(public) == mat.public_key_b64
+}
+
 pub fn generate_p256_keypair(handle: &str) -> Result<VaultKeyMaterial, String> {
     let priv_d = random_p256_scalar()?;
     let g = JacobianPoint::from_affine(GX, GY);
@@ -603,7 +611,8 @@ pub fn generate_p256_keypair(handle: &str) -> Result<VaultKeyMaterial, String> {
     let uid = derive_uid_from_spki(&spki);
     let public_key_b64 = B64.encode(&spki);
     let private_key_pkcs8_b64 = B64.encode(&pkcs8);
-    let vault_paths = persist_vault_keypair(&uid, handle, &public_key_b64, &private_key_pkcs8_b64);
+    // Registration must succeed before replacing any saved identity.
+    let vault_paths = Vec::new();
 
     Ok(VaultKeyMaterial {
         uid,
@@ -676,6 +685,7 @@ fn candidate_vault_paths() -> Vec<PathBuf> {
 }
 
 pub fn load_vault_keypair() -> Option<VaultKeyMaterial> {
+    if cfg!(test) { return None; }
     crate::migration::migrate_legacy_data_once();
     let mut found_paths = Vec::new();
     let mut best: Option<VaultKeyMaterial> = None;
@@ -779,6 +789,11 @@ pub fn persist_vault_keypair(
             let _ = fs::create_dir_all(parent);
         }
         if fs::write(&path, &raw).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
             written.push(path.to_string_lossy().to_string());
         }
     }

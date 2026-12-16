@@ -1,10 +1,16 @@
+import {useGameSirWorkspace} from "../hooks/useGameSirWorkspace";
+import {X01Input} from "./ps5/X01Input";
+import {GameSirCurvesExtension, GameSirOverviewExtension} from "./ps5/GameSirModules";
+import {InputCheck} from "./ps5/InputCheck";
+import {EightBitDoStudio} from "./ps5/EightBitDoStudio";
+import {isGameSirModel} from "../bridge";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   backend,
   type AgentRecommendation,
   type AgentResponse,
-  type DailyGamePick,
+  
   type DiscoveryPreset,
   type ForegroundGameMatch,
   type GameEntry,
@@ -69,6 +75,7 @@ export const STUDIO_TABS: {
 
 export function getVisibleStudioTabs(slot: PlayerSlot | null | undefined) {
   return STUDIO_TABS.filter((tab) => {
+    if (tab.id==="macros" && (slot?.model_id==="x01" || slot?.model_id.startsWith("eightbitdo_"))) return false;
     if (tab.id === "rgb" && slot && !slot.has_rgb) return false;
     if (tab.id === "screen" && slot && !slot.has_screen) return false;
     return true;
@@ -82,7 +89,6 @@ interface StudioShellProps {
   clock: string;
   games: GameEntry[];
   currentlyPlaying?: ForegroundGameMatch | null;
-  dailyPick: DailyGamePick | null;
   presets: DiscoveryPreset[];
   studioConfig: StudioConfigState;
   updateInfo?: UpdateCheckResult | null;
@@ -98,7 +104,6 @@ interface StudioShellProps {
   onRescanGames: () => void;
   onAddGameExe: (exePath: string, title?: string) => Promise<void>;
   onAddGameFolder: (folderPath: string) => Promise<void>;
-  onRollDaily: () => void;
   onFuzzyAddGame: (query: string) => Promise<void>;
   onOpenTools?: () => void;
   applyFeedback?: string | null;
@@ -111,7 +116,6 @@ export function StudioShell({
   clock,
   games,
   currentlyPlaying = null,
-  dailyPick,
   presets,
   studioConfig,
   updateInfo,
@@ -127,7 +131,6 @@ export function StudioShell({
   onRescanGames,
   onAddGameExe,
   onAddGameFolder,
-  onRollDaily,
   onFuzzyAddGame,
   onOpenTools,
   applyFeedback,
@@ -147,6 +150,14 @@ export function StudioShell({
   const focusMode = useFocusModeState();
 
   const visibleTabs = getVisibleStudioTabs(slot);
+  const gs = useGameSirWorkspace(slot);
+  const gsProps = { ...gs, slot, studioConfig, onUpdateConfig };
+  const sharedPanel =
+    activeTab==="dashboard" && slot.model_id.startsWith("eightbitdo_") ?
+      <EightBitDoStudio key={slot.model_id} model={slot.model_id} onOpen={()=>onSelectTab("pcmode")}/> :
+    isGameSirModel(slot.model_id) && activeTab==="curves" ? <GameSirCurvesExtension {...gsProps}/> :
+    isGameSirModel(slot.model_id) && activeTab==="dashboard" ? <GameSirOverviewExtension {...gsProps}/> : null;
+  const showX01 = slot.model_id==="x01" && ["dashboard","buttons","pcmode"].includes(activeTab);
 
   useEffect(() => {
     if (studioConfig.dirtyCount === 0) {
@@ -757,14 +768,19 @@ export function StudioShell({
       <main
         key={activeTab}
         className="fx-tab-enter wake-ui-part wake-ui-d2"
-        style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+        style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column",overflowY:"auto" }}
       >
+        {(sharedPanel || showX01 || activeTab==="pcmode") && <div data-testid="apex-controller-tools" style={{flex:"none",padding:"8px 16px 14px"}}>
+          {sharedPanel}
+          {showX01 && <X01Input key={slot.slot_index} slot={slot.slot_index} config={studioConfig} onChange={onUpdateConfig}/>}
+          {activeTab==="pcmode" && <InputCheck key={slot.model_id+slot.slot_index} slot={slot} enabled={studioConfig.pcMode.enabled}/>}
+        </div>}
+        <div style={{flex:"1 0 auto", display:"flex",flexDirection:"column",minHeight:sharedPanel || showX01 || activeTab==="pcmode" ? 550 : "100%"}}>
         {activeTab === "dashboard" && (
           <DashboardView
             slot={slot}
             flipped={flipped}
             games={games}
-            dailyPick={dailyPick}
             onToggleEco={onToggleEco}
             onOpenEcoDetails={onOpenEcoDetails}
             onEditSetup={() => onSelectTab("buttons")}
@@ -772,7 +788,6 @@ export function StudioShell({
             onRescanGames={onRescanGames}
             onAddGameExe={onAddGameExe}
             onAddGameFolder={onAddGameFolder}
-            onRollDaily={onRollDaily}
             onFuzzyAddGame={onFuzzyAddGame}
           />
         )}
@@ -852,6 +867,7 @@ export function StudioShell({
         {activeTab === "mouse" && (
           <MousePage slot={slot} config={studioConfig} variant="v027" onChange={onUpdateConfig} />
         )}
+        </div>
       </main>
 
       {/* Studio Footer */}

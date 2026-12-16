@@ -39,6 +39,7 @@ pub fn apply_taskbar_progress(
     connected: bool,
     battery_pct: Option<u8>,
     charging: bool,
+    tab_percent: Option<u8>,
 ) {
     use std::ffi::c_void;
     use windows::Win32::Foundation::HWND;
@@ -52,9 +53,17 @@ pub fn apply_taskbar_progress(
     if hwnd_raw == 0 {
         return;
     }
-    let visual = classify_taskbar_battery(connected, battery_pct, charging);
+    let visual = match tab_percent {
+        Some(0) => TaskbarBatteryVisual::None,
+        Some(progress) => TaskbarBatteryVisual::Normal(u64::from(progress.min(100))),
+        None => classify_taskbar_battery(connected, battery_pct, charging),
+    };
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        struct Apartment;
+        impl Drop for Apartment {
+            fn drop(&mut self) { unsafe { windows::Win32::System::Com::CoUninitialize() } }
+        }
+        let _guard = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok().then_some(()).map(|_| Apartment);
         let Ok(taskbar): Result<ITaskbarList3, _> =
             CoCreateInstance(&TaskbarList, None, CLSCTX_INPROC_SERVER)
         else {
@@ -88,6 +97,7 @@ pub fn apply_taskbar_progress(
     _connected: bool,
     _battery_pct: Option<u8>,
     _charging: bool,
+    _tab_percent: Option<u8>,
 ) {
 }
 
@@ -117,7 +127,37 @@ pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
     None
 }
 
-#[cfg(not(target_os = "windows"))]
+#[allow(dead_code)]
+pub fn parse_x11_net_workarea(stdout: &str) -> Option<(i32, i32, i32, i32)> {
+    let rhs = stdout.split('=').nth(1)?;
+    let nums: Vec<i32> = rhs
+        .split(',')
+        .take(4)
+        .filter_map(|s| s.trim().parse::<i32>().ok())
+        .collect();
+    if nums.len() == 4 && nums[2] > 0 && nums[3] > 0 {
+        Some((nums[0], nums[1], nums[0] + nums[2], nums[1] + nums[3]))
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
+    if std::env::var_os("DISPLAY").is_none() {
+        return None;
+    }
+    let out = std::process::Command::new("xprop")
+        .args(["-root", "_NET_WORKAREA"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_x11_net_workarea(&String::from_utf8_lossy(&out.stdout))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
 pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
     None
 }
@@ -125,6 +165,13 @@ pub fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_linux_x11_net_workarea() {
+        let raw = "_NET_WORKAREA(CARDINAL) = 0, 32, 1920, 1048, 0, 32, 1920, 1048\n";
+        assert_eq!(parse_x11_net_workarea(raw), Some((0, 32, 1920, 1080)));
+        assert_eq!(parse_x11_net_workarea("_NET_WORKAREA: not found."), None);
+    }
 
     #[test]
     fn classifies_battery_states_into_taskbar_overlays() {

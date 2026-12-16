@@ -1,9 +1,18 @@
+import {uiText} from "../../uiText";
+import {LiveSurface} from "../../components/LiveController";
+import {getGameSirModelSpec} from "../../lib/gamesirModels";
+import {ChevronRight as Next, RotateCw as Flip, ArrowLeft as Back, ArrowUpRight as Open, Check as Tick} from "lucide-react";
+import {Track, Pick, Turn, Strip, LinkRow, Scene, Still} from "./StudioControls";
+import {hasDockViews} from "../../lib/eightbitdoModels";
+import {linux} from "../../lib/platform";
+import { InputLab } from "../../components/InputLab";
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { motion } from "framer-motion";
+import {bindGame,gameBank} from "../../hooks/useGameProfiles";
 import { backend, isGameSirModel, type GameEntry, type PlayerSlot } from "../../bridge";
 import { playCue } from "../../audio";
 import { AnalogStudioModal, evaluateSplineJS } from "../../components/AnalogStudioModal";
 import { formatSlotTransport } from "../../components/HardwareRender";
+import { EightBitDoStudio } from "./EightBitDoStudio";
 import { HorizonMiniGuide } from "../../components/HorizonMiniGuide";
 import { PhysicalControllerOverlay } from "../../components/PhysicalControllerOverlay";
 import { useLiveGamepad } from "../../hooks/useLiveGamepad";
@@ -13,7 +22,7 @@ import {
   switchEdgeBank,
   type CurveChannelId,
   type CurvePresetId,
-  type EdgeSlotIndex,
+  createDefaultStudioConfig,
   type MacroSlotId,
   type StudioConfigState,
   type TriggerStopStage,
@@ -86,23 +95,22 @@ const PADDLE_SET = new Set<string>([
   "T3",
 ]);
 
-/**
- * Spatial Custom Profile Hub:
- * Open architectural header, glowing hardware showcase + 4-bank Fn switcher,
- * and tight 4-column live telemetry snapshot grid with zero stretched voids.
- */
 export function PS5QuickProfilesView({
+  games=[],
   slot,
   featuredGame,
   config,
   onChange,
   onJumpCategory,
 }: SharedProps & {
+  games?: GameEntry[];
   featuredGame: GameEntry | null;
   onJumpCategory: (cat: PS5StudioCategory) => void;
 }) {
   const isGs = isGameSirModel(slot.model_id);
   const [inspectSide, setInspectSide] = useState<"front" | "rear">("front");
+  const eight = slot.model_id.startsWith("eightbitdo_");
+
   const activeSlotIdx = config.activeEdgeSlot;
   const activeName = config.edgeSlotNames[activeSlotIdx];
   const remapCount = Object.entries(config.remaps).filter(([k, v]) => v !== k).length;
@@ -113,283 +121,67 @@ export function PS5QuickProfilesView({
     { cat: "buttons", title: "Button Assignments", val: `${remapCount} remapped · ${turboCount} turbo`, show: true },
     { cat: "curves", title: "Stick Curves", val: `L ${config.curves.l_stick.innerDeadzone}% · R ${config.curves.r_stick.innerDeadzone}% · ${config.gate}`, show: true },
     { cat: "triggers", title: "Trigger Stops", val: `LT ${config.triggerStopLevel.lt} · RT ${config.triggerStopLevel.rt}`, show: true },
-    { cat: "macros", title: slot.macro_slots.length > 0 ? "Paddles & Macros" : "Software Macros", val: slot.macro_slots.length > 0 ? `${slot.macro_slots.length} paddles · ${totalMacroSteps} steps` : `PC Mode · ${totalMacroSteps} steps`, show: true },
+    { cat: "macros", title: slot.macro_slots.length > 0 ? "Paddles & Macros" : "Software Macros", val: slot.macro_slots.length > 0 ? `${slot.macro_slots.length} paddles · ${totalMacroSteps} steps` : `PC Mode · ${totalMacroSteps} steps`, show: !eight && slot.model_id!=="x01" },
     { cat: "haptics", title: "Vibration & Haptics", val: `${slot.motor_count} motors · ${config.vibration.masterIntensity}% · ${config.vibration.mode}`, show: true },
     { cat: "rgb", title: "RGB Lighting", val: `${config.rgb.mode} · ${config.rgb.brightness}% · ${config.rgb.colorHex}`, show: slot.has_rgb },
     { cat: "screen", title: "Front Screen", val: `160x80 LCD · ${config.screen.template.replace(/_/g, " ")}`, show: slot.has_screen },
-    { cat: "pcmode", title: "Virtual PC Mode", val: config.pcMode.enabled ? `Live · ${config.pcMode.pollingHz} Hz` : "Standby · ViGEmBus", show: true },
+    { cat: "pcmode", title: "Virtual PC Mode", val: config.pcMode.enabled ? `Live · ${config.pcMode.pollingHz} Hz` : linux ? "Standby · uinput" : "Standby · ViGEmBus", show: true },
   ];
 
-  return (
-    <div
-      data-testid="ps5-overview-workbench"
-      style={{ display: "flex", flexDirection: "column", gap: 20 }}
-    >
-      {/* Architectural Spatial Header (Skipped for GameSir since GameSir Hardware Banks sits above) */}
-      {!isGs && (
-        <header
-          style={{
-            display: "flex",
-            alignItems: "flex-end",
-            justifyContent: "space-between",
-            gap: 16,
-            paddingBottom: 14,
-            borderBottom: "1px solid rgba(255, 255, 255, 0.10)",
-          }}
-        >
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 500, color: "rgba(210, 224, 245, 0.68)" }}>
-              {slot.display_name} · {formatSlotTransport(slot)}
-            </div>
-            <h2
-              style={{
-                marginTop: 4,
-                fontFamily: "var(--font-display)",
-                fontSize: 28,
-                fontWeight: 300,
-                color: "#FFFFFF",
-                letterSpacing: "-0.02em",
-              }}
-            >
-              Onboard Memory Banks
-            </h2>
-          </div>
+const setField=<K extends keyof StudioConfigState,>(key:K,value:StudioConfigState[K])=>onChange(prev=>({...prev,[key]:value,dirtyCount:prev.dirtyCount+1}))
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            {featuredGame && (
-              <span className="ps5-status-indicator">
-                <span style={{ width: 6.5, height: 6.5, borderRadius: "50%", background: "#34D399", boxShadow: "0 0 8px rgba(52, 211, 153, 0.8)" }} />
-                Auto-linked: {featuredGame.title}
-              </span>
-            )}
-            <span className="ps5-status-indicator">
-              Alt + 1..4
-            </span>
-          </div>
-        </header>
-      )}
-
-      {/* Top Hero Row: Luminous Hardware Pedestal + Compact 4-Bank Selector (EasySMX / Generic) */}
-      {!isGs && (
-      <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.25fr", gap: 20, alignItems: "stretch" }}>
-        {/* Left Luminous Controller Spotlight */}
-        <section
-          className="hz-surface"
-          style={{
-            padding: "18px 20px",
-            position: "relative",
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 14,
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              width: 300,
-              height: 170,
-              borderRadius: "50%",
-              background: "radial-gradient(ellipse at center, rgba(59, 130, 246, 0.34) 0%, transparent 72%)",
-              filter: "blur(28px)",
-              pointerEvents: "none",
-            }}
-          />
-          <motion.img
-            key={`${slot.model_id}-${inspectSide}`}
-            src={inspectSide === "front" ? slot.image_path : slot.rear_image_path}
-            alt={slot.display_name}
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.18 }}
-            style={{
-              position: "relative",
-              zIndex: 1,
-              width: "min(290px, 88%)",
-              maxHeight: 190,
-              objectFit: "contain",
-              filter: "drop-shadow(0 20px 32px rgba(0,0,0,0.72))",
-            }}
-          />
-          <div
-            style={{
-              position: "relative",
-              zIndex: 2,
-              width: "100%",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              paddingTop: 10,
-              borderTop: "1px solid rgba(255,255,255,0.09)",
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: "#FFFFFF" }}>
-                Bank {activeSlotIdx}: {activeName}
-              </div>
-              <div style={{ fontSize: 11, color: "rgba(186, 206, 238, 0.68)" }}>
-                {slot.motor_count} motors ·{" "}
-                {slot.macro_slots.length > 0 ? `${slot.macro_slots.length} paddles` : "No rear paddles"} ·{" "}
-                {slot.discovery_mode}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                playCue("nav");
-                setInspectSide((s) => (s === "front" ? "rear" : "front"));
-              }}
-              className="ps5-chip"
-              style={{ height: 28, fontSize: 11 }}
-            >
-              {inspectSide === "front" ? "Rear View" : "Front View"}
-            </button>
-          </div>
-        </section>
-
-        {/* Right 4-Bank Selector + Inline Bank Name Editor */}
-        <section style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            {([1, 2, 3, 4] as EdgeSlotIndex[]).map((n) => {
-              const active = activeSlotIdx === n;
-              return (
-                <motion.button
-                  key={n}
-                  type="button"
-                  whileHover={{ y: -2 }}
-                  whileTap={{ scale: 0.98 }}
-                  onClick={() => {
-                    playCue("enter");
-                    onChange((prev) => switchEdgeBank(prev, n));
-                  }}
-                  className={`hz-card-tile ${active ? "hz-card-tile-active" : ""}`}
-                  style={{ padding: "14px 16px", textAlign: "left" }}
-                >
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700, color: "#93C5FD" }}>
-                    <span>Bank {n}</span>
-                    <span
-                      style={{
-                        padding: "1px 7px",
-                        borderRadius: 6,
-                        background: active ? "rgba(96, 165, 250, 0.24)" : "rgba(255, 255, 255, 0.08)",
-                        border: "1px solid rgba(147, 197, 253, 0.34)",
-                        color: "#DBEAFE",
-                      }}
-                    >
-                      Alt + {n}
-                    </span>
-                  </div>
-                  <div style={{ marginTop: 5, fontSize: 15.5, fontWeight: 600, color: "#FFFFFF" }}>
-                    {config.edgeSlotNames[n]}
-                  </div>
-                  <div style={{ marginTop: 3, fontSize: 11.5, color: active ? "#BFDBFE" : "rgba(195,212,238,0.62)" }}>
-                    Bank {n} {active ? "· Active on Pad" : "· Click to load"}
-                  </div>
-                </motion.button>
-              );
-            })}
-          </div>
-
-          <div
-            className="hz-surface"
-            style={{
-              padding: "12px 16px",
-              borderRadius: 16,
-              display: "flex",
-              alignItems: "center",
-              gap: 14,
-            }}
-          >
-            <label
-              htmlFor="hz-bank-rename-input"
-              style={{ fontSize: 12.5, color: "rgba(210, 224, 245, 0.8)", fontWeight: 600, whiteSpace: "nowrap" }}
-            >
-              Rename Bank {activeSlotIdx}
-            </label>
-            <input
-              id="hz-bank-rename-input"
-              type="text"
-              value={activeName}
-              onChange={(e) =>
-                onChange((prev) => ({
-                  ...prev,
-                  edgeSlotNames: { ...prev.edgeSlotNames, [activeSlotIdx]: e.target.value },
-                  dirtyCount: prev.dirtyCount + 1,
-                }))
-              }
-              style={{
-                flex: 1,
-                height: 36,
-                padding: "0 14px",
-                borderRadius: 10,
-                border: "1px solid rgba(255,255,255,0.18)",
-                background: "rgba(4, 8, 18, 0.72)",
-                color: "#FFFFFF",
-                fontSize: 13.5,
-              }}
-            />
-          </div>
-        </section>
-      </div>
-      )}
-
-      {/* Bottom Compact Live Configuration Snapshot Grid */}
-      <section style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", color: "#93C5FD", textTransform: "uppercase" }}>
-            ACTIVE TUNING MODULES
-          </span>
-          <span style={{ fontSize: 11.5, color: "rgba(195,212,238,0.62)" }}>
-            Select any module to fine-tune directly
-          </span>
-        </div>
-
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 10 }}>
-          {overviewTiles
-            .filter((t) => t.show)
-            .map((t) => (
-              <motion.button
-                key={t.cat}
-                type="button"
-                whileHover={{ y: -2 }}
-                onClick={() => {
-                  playCue("nav");
-                  onJumpCategory(t.cat);
-                }}
-                className="hz-card-tile"
-                style={{
-                  padding: "14px 15px",
-                  textAlign: "left",
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <span style={{ fontSize: 13.5, fontWeight: 600, color: "#FFFFFF" }}>{t.title}</span>
-                  <span style={{ fontSize: 12, color: "rgba(147, 197, 253, 0.78)" }}>-&gt;</span>
-                </div>
-                <span
-                  style={{
-                    fontSize: 11.5,
-                    color: "rgba(202, 218, 242, 0.76)",
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {t.val}
-                </span>
-              </motion.button>
-            ))}
-        </div>
-      </section>
-
-      <HorizonMiniGuide topic="overview" />
-    </div>
-  );
+ const [full,expand]=useState(false);
+ const openDeep=()=>expand(true);
+ const defaults=useMemo(createDefaultStudioConfig,[]);
+ const titles=useMemo(()=>Array.from(new Set([featuredGame?.title,...games.map(g=>g.title)].filter((t):t is string=>!!t))),[games,featuredGame]);
+ const [picked,pick]=useState("");
+ const game=titles.includes(picked)?picked:titles[0];
+ const [,refresh]=useState(0);
+ const linked=game&&!isGs?gameBank(slot.model_id,game):0;
+ const curve=(c:StudioConfigState["curves"]["l_stick"])=>c.preset+" · "+c.innerDeadzone+"% deadzone";
+ const light=(r:StudioConfigState["rgb"])=>(r.mode==="Off"?"Off":r.effect==="none"?r.mode:r.effect.replaceAll("_"," "))+" · "+r.brightness+"% · "+r.colorHex;
+ const summary=overviewTiles.filter(t=>t.show).map(t=>{
+   const c=config,d=defaults;
+   const pair=(key:"l_stick"|"r_stick"|"lt"|"rt")=>{
+     const old=curve(d.curves[key]),now=curve(c.curves[key]);
+     return old===now?now:old+" → "+now;
+   };
+   const diff=(a:unknown,b:unknown)=>JSON.stringify(a)!==JSON.stringify(b);
+   switch(t.cat){
+    case "curves":return {...t,val:"Left  "+pair("l_stick")+" · Right  "+pair("r_stick")+" · "+c.gate,changed:diff([c.curves.l_stick,c.curves.r_stick,c.gate,c.shape,c.invertY,c.swapSticks],[d.curves.l_stick,d.curves.r_stick,d.gate,d.shape,d.invertY,d.swapSticks])};
+    case "rgb":return {...t,val:light(c.rgb)+(light(c.rgb)!==light(d.rgb)?"  (default "+light(d.rgb)+")":""),changed:diff(c.rgb,d.rgb)};
+    case "triggers":return {...t,val:t.val+" · "+pair("lt")+" / "+pair("rt"),changed:diff([c.triggerStopLevel,c.curves.lt,c.curves.rt,c.rapidTriggerMm],[d.triggerStopLevel,d.curves.lt,d.curves.rt,d.rapidTriggerMm])};
+    case "buttons":return {...t,changed:!!(remapCount||turboCount)};
+    case "haptics":return {...t,changed:diff(c.vibration,d.vibration)};
+    case "screen":return {...t,changed:diff(c.screen,d.screen)};
+    case "macros":return {...t,changed:!!totalMacroSteps};
+    default:return {...t,changed:diff(c.pcMode,d.pcMode)};
+   }
+ }).sort((a,b)=>Number(b.changed)-Number(a.changed));
+ if(full)return <div className="vDeep">
+  <button className="vBack" onClick={()=>expand(false)}><Back/>Profiles</button>
+  <section className="vgProfileEditor" data-testid="ps5-overview-workbench">
+   <div>
+    <small>{slot.display_name} · {formatSlotTransport(slot)}</small>
+    <h2>Profile {activeSlotIdx}</h2>
+    <label>Profile name<input id="hz-bank-rename-input" maxLength={32} value={activeName} onChange={e=>setField("edgeSlotNames",{...config.edgeSlotNames,[activeSlotIdx]:e.target.value})}/></label>
+    {isGs?<button onClick={()=>onJumpCategory("game_profiles")}>Manage GameSir game profiles <Next/></button>:game?<><label>Game<select value={game} onChange={e=>pick(e.target.value)}>{titles.map(t=><option key={t}>{t}</option>)}</select></label>
+    <p>{linked?"Uses "+config.edgeSlotNames[linked]+" while running. Restores your previous settings on exit.":"No automatic profile for this game."}</p>
+    <button onClick={()=>{bindGame(slot.model_id,game,linked===activeSlotIdx?0:activeSlotIdx);refresh(n=>n+1)}}>{linked===activeSlotIdx?"Unlink game":"Use this profile for "+game}</button></>:<p>Add a game in Games to link it here.</p>}
+    {!isGs&&<p>Linked games · {titles.filter(t=>gameBank(slot.model_id,t)===activeSlotIdx).join(", ")||"None"}</p>}
+   </div>
+   <div><h2>Compared with defaults</h2>
+    {summary.map(t=><button key={t.cat} onClick={()=>onJumpCategory(t.cat)}><span>{t.title}<small>{t.val}</small></span><small>{t.changed?"Changed":"Default"}</small><Next size={16}/></button>)}
+   </div>
+  </section>
+  {eight&&<EightBitDoStudio key={slot.model_id} model={slot.model_id} onOpen={()=>onJumpCategory("pcmode")}/>}
+ </div>;
+return <><Scene tools={<> <label className="vRow wide">Profile name<input key={activeSlotIdx} aria-label="Profile name" maxLength={32} value={activeName} onChange={e=>setField('edgeSlotNames',{...config.edgeSlotNames,[activeSlotIdx]:e.target.value})}/></label>
+<div className="vRow">Left deadzone<span>{config.curves.l_stick.innerDeadzone}%</span></div><div className="vRow">Right deadzone<span>{config.curves.r_stick.innerDeadzone}%</span></div>
+<div className="vRow">Trigger stops<span>{uiText(config.triggerStopLevel.lt)} / {uiText(config.triggerStopLevel.rt)}</span></div><div className="vRow">Vibration<span>{config.vibration.masterIntensity}%</span></div> </>} tid="ps5-overview-workbench" title="Profiles" info={slot.display_name} more={openDeep} extra="Profile management" stage={<Still slot={slot} rear={inspectSide==='rear'}/>} caption={<><button onClick={()=>setInspectSide(s=>s==='front'?'rear':'front')}><Flip/>{inspectSide==='rear'?'Front view':hasDockViews(slot.model_id)?'Top view':'Rear view'}</button><span>{remapCount} remaps　 /　 {totalMacroSteps} macro steps</span></>}>
+{([1,2,3,4] as const).map(n=><button key={n} className="vRow vProfile" aria-pressed={activeSlotIdx===n} onClick={()=>onChange(c=>switchEdgeBank(c,n))}><span>0{n}　 {config.edgeSlotNames[n]}</span>{activeSlotIdx===n?<Tick/>:<Next/>}</button>)}
+{eight&&<p className="vNote">{slot.native_supported?'Select Onboard to edit banks, stick and trigger tuning, and motor strength.':'Use PC Mode for software remapping on this model.'}</p>}
+</Scene></>;
 }
 
 /**
@@ -409,8 +201,13 @@ export function PS5ButtonsView({
   const [side, setSide] = useState<"front" | "rear">("front");
   const [tryMode, setTryMode] = useState(false);
   const [listenMode, setListenMode] = useState(false);
-  const [livePressed, setLivePressed] = useState<string[]>([]);
-  const [paddleNotice, setPaddleNotice] = useState<string | null>(null);
+  const input = useLiveGamepad(slot.slot_index, listenMode || tryMode, 24);
+  const livePressed = useMemo(() => Array.from(new Set([
+    ...input.pressedButtons,
+    ...(input.lt > 0.5 ? ["LT"] : []),
+    ...(input.rt > 0.5 ? ["RT"] : []),
+  ])), [input]);
+
 
   useFocusModeLock(
     listenMode || tryMode,
@@ -423,50 +220,11 @@ export function PS5ButtonsView({
   }, [slot.macro_slots]);
 
   useEffect(() => {
-    if (!tryMode && !listenMode) {
-      setLivePressed([]);
-      return;
+    if (listenMode && livePressed.length) {
+      assignRemap(selectedKey, livePressed[0]);
+      setListenMode(false);
     }
-    const MAP: [number, string][] = [
-      [0, "A"],
-      [1, "B"],
-      [2, "X"],
-      [3, "Y"],
-      [4, "LB"],
-      [5, "RB"],
-      [6, "LT"],
-      [7, "RT"],
-      [8, "View"],
-      [9, "Menu"],
-      [10, "L3"],
-      [11, "R3"],
-      [12, "D-pad Up"],
-      [13, "D-pad Down"],
-      [14, "D-pad Left"],
-      [15, "D-pad Right"],
-    ];
-    let raf = 0;
-    const poll = () => {
-      const pads = typeof navigator.getGamepads === "function" ? navigator.getGamepads() : [];
-      const down: string[] = [];
-      for (const pad of pads) {
-        if (!pad) continue;
-        for (const [idx, name] of MAP) {
-          if (pad.buttons[idx]?.pressed) down.push(name);
-        }
-      }
-      setLivePressed(down);
-      if (listenMode && down.length > 0) {
-        playCue("enter");
-        assignRemap(selectedKey, down[0]);
-        setListenMode(false);
-        return;
-      }
-      raf = requestAnimationFrame(poll);
-    };
-    raf = requestAnimationFrame(poll);
-    return () => cancelAnimationFrame(raf);
-  }, [tryMode, listenMode, selectedKey]);
+  }, [listenMode, selectedKey, livePressed]);
 
   const currentTarget = config.remaps[selectedKey] ?? selectedKey;
   const isRemapped = currentTarget !== selectedKey;
@@ -533,390 +291,28 @@ export function PS5ButtonsView({
     });
   }
 
-  return (
-    <div
-      data-testid="buttons-workbench"
-      style={{ display: "flex", flexDirection: "column", gap: 18 }}
-    >
-      {/* Top Spatial Header */}
-      <header
-        style={{
-          display: "flex",
-          alignItems: "flex-end",
-          justifyContent: "space-between",
-          gap: 14,
-          paddingBottom: 12,
-          borderBottom: "1px solid rgba(255, 255, 255, 0.10)",
-          flexWrap: "wrap",
-        }}
-      >
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: "0.14em", color: "#93C5FD", textTransform: "uppercase" }}>
-            CHANGEKEY MAPPING · {remappedList.length} REMAPPED
-          </div>
-          <h2
-            style={{
-              marginTop: 4,
-              fontFamily: "var(--font-display)",
-              fontSize: 28,
-              fontWeight: 300,
-              color: "#FFFFFF",
-              letterSpacing: "-0.02em",
-            }}
-          >
-            Button Assignments
-          </h2>
-        </div>
-
-        <div style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-          <button
-            type="button"
-            data-testid="buttons-try-toggle"
-            onClick={() => {
-              playCue("button");
-              setTryMode((v) => !v);
-            }}
-            className={tryMode ? "ps5-chip-active" : "ps5-chip"}
-            style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}
-          >
-            {tryMode ? "Try: LIVE" : "Try It"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playCue("button");
-              setListenMode((v) => !v);
-            }}
-            className={listenMode ? "ps5-chip-active" : "ps5-chip"}
-            style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}
-          >
-            {listenMode ? "Press any button..." : "Listen (R3)"}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playCue("nav");
-              setSide((s) => (s === "front" ? "rear" : "front"));
-            }}
-            className="ps5-chip"
-            style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}
-          >
-            {side === "front" ? "Rear Paddles View" : "Front Face View"}
-          </button>
-          <button
-            type="button"
-            onClick={() => applyQuickPreset("reset")}
-            className="ps5-chip"
-            style={{ height: 32, padding: "0 13px", fontSize: 11.5 }}
-          >
-            Reset All
-          </button>
-        </div>
-      </header>
-
-      {/* Authentic 2-Zone Spatial Split: Interactive Controller Stage + Hairline Assignment Sheet */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.12fr 0.88fr", gap: 22, alignItems: "start" }}>
-        {/* Left Interactive Hardware Stage + Compact Key & Paddle Bars */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-          <div
-            className="hz-surface"
-            style={{
-              padding: "16px 18px 14px",
-              position: "relative",
-              overflow: "hidden",
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 10,
-            }}
-          >
-            <div
-              style={{
-                position: "absolute",
-                width: 360,
-                height: 200,
-                borderRadius: "50%",
-                background: "radial-gradient(ellipse at center, rgba(59, 130, 246, 0.26) 0%, transparent 72%)",
-                filter: "blur(32px)",
-                pointerEvents: "none",
-              }}
-            />
-
-            <PhysicalControllerOverlay
-              modelId={slot.model_id}
-              imageSrc={side === "front" ? slot.image_path : slot.rear_image_path}
-              view={side}
-              mode={side === "rear" ? "macros" : "buttons"}
-              allowedKeys={side === "rear" ? backButtons : undefined}
-              selectedKey={side === "rear" ? "" : selectedKey}
-              modifiedKeys={modifiedSet}
-              onSelectKey={(key) => {
-                if (PADDLE_SET.has(key)) {
-                  playCue("enter");
-                  onOpenMacroSlot(key as MacroSlotId);
-                  return;
-                }
-                playCue("nav");
-                setPaddleNotice(null);
-                setSelectedKey(key);
-              }}
-              maxHeight={310}
-            />
-
-            <div style={{ fontSize: 11.5, color: side === "rear" ? "#93C5FD" : "rgba(195,212,238,0.68)", textAlign: "center" }}>
-              {paddleNotice ??
-                (side === "rear"
-                  ? `${slot.macro_slots.length > 0 ? slot.macro_slots.join(", ") : "Rear paddles"} are programmable macro inputs. Click any paddle to program it in Macros.`
-                  : livePressed.length > 0
-                    ? `Live input detected: ${livePressed.join(" + ")}`
-                    : "Click any button directly on the controller or select from the key strip below.")}
-            </div>
-          </div>
-
-          {/* Compact 4x4 Key Selector Grid */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
-                SELECT SOURCE INPUT
-              </span>
-              <div style={{ display: "flex", gap: 5 }}>
-                <button type="button" onClick={() => applyQuickPreset("nintendo")} className="ps5-chip" style={{ height: 24, padding: "0 9px", fontSize: 10.5 }}>
-                  A/B + X/Y
-                </button>
-                <button type="button" onClick={() => applyQuickPreset("tactical")} className="ps5-chip" style={{ height: 24, padding: "0 9px", fontSize: 10.5 }}>
-                  Tactical (B/R3)
-                </button>
-                <button type="button" onClick={() => applyQuickPreset("bumper_jumper")} className="ps5-chip" style={{ height: 24, padding: "0 9px", fontSize: 10.5 }}>
-                  Bumper Jump
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
-              {FRONT_BUTTON_LIST.map((k) => {
-                const mapped = config.remaps[k] ?? k;
-                const active = selectedKey === k;
-                const changed = mapped !== k;
-                const pressedNow = livePressed.includes(k);
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    data-testid={`ps5-btn-src-${k}`}
-                    onClick={() => {
-                      playCue("nav");
-                      setSelectedKey(k);
-                    }}
-                    className={`hz-card-tile ${active ? "hz-card-tile-active" : ""}`}
-                    style={{
-                      padding: "7px 10px",
-                      borderRadius: 11,
-                      borderColor: pressedNow ? "#34D399" : changed && !active ? "rgba(52, 211, 153, 0.52)" : undefined,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <span style={{ fontSize: 12, fontWeight: 700 }}>{k.replace("D-pad ", "D-")}</span>
-                    <span style={{ fontSize: 10, color: changed ? "#6EE7B7" : "rgba(210,224,245,0.56)" }}>
-                      {changed ? mapped.replace("D-pad ", "D-") : "Native"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Rear Macro Paddles Bar */}
-          <div
-            className="hz-surface"
-            style={{
-              padding: "11px 14px",
-              borderRadius: 16,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 10,
-              flexWrap: "wrap",
-            }}
-          >
-            <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
-              REAR PADDLES ({slot.macro_slots.length})
-            </span>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-              {slot.macro_slots.length > 0 ? (
-                slot.macro_slots.map((m) => {
-                  const steps = config.macros[m as MacroSlotId]?.length ?? 0;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => {
-                        playCue("enter");
-                        onOpenMacroSlot(m as MacroSlotId);
-                      }}
-                      className={steps > 0 ? "ps5-chip-active" : "ps5-chip"}
-                      style={{ height: 28, padding: "0 11px", fontSize: 11 }}
-                    >
-                      <strong>{m}</strong>
-                      <span style={{ opacity: 0.78 }}>{steps > 0 ? `${steps} steps` : "Empty"}</span>
-                    </button>
-                  );
-                })
-              ) : (
-                <span style={{ fontSize: 11.5, color: "rgba(195,212,238,0.62)" }}>
-                  No hardware paddles on this model (use PC Mode combos)
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Right Borderless Hairline Assignment Inspector */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {/* Active Patch Banner */}
-          <div
-            className="hz-surface"
-            style={{
-              padding: "14px 18px",
-              borderRadius: 18,
-              display: "flex",
-              flexDirection: "column",
-              gap: 10,
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
-                ACTIVE BUTTON PATCH
-              </span>
-              {isRemapped && (
-                <button
-                  type="button"
-                  onClick={() => assignRemap(selectedKey, selectedKey)}
-                  className="ps5-chip"
-                  style={{ height: 24, padding: "0 10px", fontSize: 10.5 }}
-                >
-                  Restore Native
-                </button>
-              )}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12, textAlign: "center" }}>
-              <div>
-                <div style={{ fontSize: 10, color: "rgba(195,212,238,0.58)", fontWeight: 700 }}>YOU PRESS</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: "#FFFFFF", marginTop: 2 }}>{selectedKey}</div>
-              </div>
-              <span style={{ fontSize: 18, color: "#60A5FA" }}>-&gt;</span>
-              <div>
-                <div style={{ fontSize: 10, color: "rgba(195,212,238,0.58)", fontWeight: 700 }}>GAME GETS</div>
-                <div
-                  data-testid="buttons-current-target"
-                  style={{ fontSize: 20, fontWeight: 700, color: isRemapped ? "#6EE7B7" : "#FFFFFF", marginTop: 2 }}
-                >
-                  {currentTarget}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Output Assignment Selector */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: "0.1em", color: "#93C5FD" }}>
-              ASSIGN OUTPUT FOR {selectedKey.toUpperCase()}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 6 }}>
-              {REMAP_TARGETS.map((tgt) => {
-                const active = currentTarget === tgt;
-                return (
-                  <button
-                    key={tgt}
-                    type="button"
-                    onClick={() => assignRemap(selectedKey, tgt)}
-                    className={active ? "ps5-frosted-pill-primary" : "ps5-chip"}
-                    style={{ height: 32, fontSize: 11.5, padding: "0 6px" }}
-                  >
-                    {tgt.replace("D-pad ", "D-")}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Hairline Hardware Switches & Turbo */}
-          <div className="hz-hairline-list">
-            <div className="hz-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 8, padding: "14px 4px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                <span style={{ color: "#FFFFFF", fontWeight: 500 }}>Turbo Rapid-Fire ({selectedKey})</span>
-                <strong style={{ color: currentTurbo > 0 ? "#6EE7B7" : "#93C5FD" }}>
-                  {currentTurbo > 0 ? `${currentTurbo} Hz` : "Off"}
-                </strong>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={25}
-                step={5}
-                value={currentTurbo}
-                onChange={(e) => setTurbo(Number(e.target.value))}
-                className="ps5-slider"
-              />
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, color: "rgba(195,212,238,0.52)" }}>
-                <span>Off</span>
-                <span>5 Hz</span>
-                <span>15 Hz</span>
-                <span>25 Hz</span>
-              </div>
-            </div>
-
-            <div className="hz-row" style={{ padding: "13px 4px" }}>
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 500, color: "#FFFFFF" }}>Swap Left &amp; Right Sticks</div>
-                <div style={{ fontSize: 11.5, color: "rgba(195,212,238,0.6)" }}>Mirror movement and look axes in hardware</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={config.swapSticks}
-                onClick={() => {
-                  playCue("button");
-                  onChange((prev) => ({ ...prev, swapSticks: !prev.swapSticks, dirtyCount: prev.dirtyCount + 1 }));
-                }}
-                className="ps5-switch"
-              >
-                <span className="ps5-switch-thumb" />
-              </button>
-            </div>
-
-            <div className="hz-row" style={{ padding: "13px 4px" }}>
-              <div>
-                <div style={{ fontSize: 13.5, fontWeight: 500, color: "#FFFFFF" }}>Invert Right Stick Y Axis</div>
-                <div style={{ fontSize: 11.5, color: "rgba(195,212,238,0.6)" }}>Reverse vertical camera pitch globally</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={config.invertY}
-                onClick={() => {
-                  playCue("button");
-                  onChange((prev) => ({ ...prev, invertY: !prev.invertY, dirtyCount: prev.dirtyCount + 1 }));
-                }}
-                className="ps5-switch"
-              >
-                <span className="ps5-switch-thumb" />
-              </button>
-            </div>
-          </div>
-
-          {remappedList.length > 0 && (
-            <div style={{ fontSize: 11.5, color: "#6EE7B7", padding: "0 4px" }}>
-              Active patches: {remappedList.map(([k, v]) => `${k} -> ${v}`).join(" · ")}
-            </div>
-          )}
-
-          <HorizonMiniGuide topic="buttons" compact />
-        </div>
-      </div>
-    </div>
-  );
+const rear=side==='rear'
+const setField=<K extends keyof StudioConfigState,>(key:K,value:StudioConfigState[K])=>onChange(prev=>({...prev,[key]:value,dirtyCount:prev.dirtyCount+1}))
+const selectInput=(k:string)=>{setListenMode(false);setTryMode(false);if(slot.macro_slots.includes(k)){onOpenMacroSlot(k as MacroSlotId);return}setSelectedKey(k)}
+return <div className="mapping" data-testid="buttons-workbench">
+<section>
+<div className="seqLine"><h1>Buttons</h1><button onClick={()=>applyQuickPreset('reset')}>Reset all</button></div>
+<div className="seqLine"><strong>1　Select input</strong><button onClick={()=>{setTryMode(false);setListenMode(!listenMode)}}>{listenMode?'Listening…':'Listen for input'}</button></div>
+<div className="keys">{FRONT_BUTTON_LIST.map(k=><button key={k} aria-pressed={k===selectedKey} onClick={()=>selectInput(k)}>{uiText(k)}</button>)}</div>
+<div className="seqLine"><strong>2　Assign output</strong><span>{selectedKey}　→　<b data-testid="buttons-current-target">{currentTarget}</b></span></div>
+<div className="keys">{REMAP_TARGETS.map(k=><button key={k} aria-pressed={k===currentTarget} onClick={()=>assignRemap(selectedKey,k)}>{uiText(k)}</button>)}</div>
+<Track name={uiText("Turbo for")+" "+uiText(selectedKey)} value={currentTurbo} max={25} step={5} suffix={currentTurbo?currentTurbo+' Hz':uiText('Off')} set={setTurbo}/>
+{isRemapped&&<LinkRow title="Restore default" value={selectedKey} run={()=>assignRemap(selectedKey,selectedKey)}/>}
+</section><section>
+<div className="seqLine"><span>{tryMode?livePressed.join(' + ')||'Waiting for input':remappedList.length?remappedList.length+' remapped':'Default mapping'}</span><button onClick={()=>setSide(rear?'front':'rear')}><Flip/>{rear?'Front view':hasDockViews(slot.model_id)?'Top view':'Rear view'}</button></div>
+<div className={'vOverlay '+(slot.model_id==='x01'?'vSquare':'')} key={side}><LiveSurface model={slot.model_id} finish={slot.finish_id} rear={rear} highlight={livePressed[0]||selectedKey} select={k=>selectInput(({L4:"M1",R4:"M2",L5:"M3",R5:"M4"} as Record<string,string>)[k]||k)}><PhysicalControllerOverlay modelId={slot.model_id} imageSrc={rear?slot.rear_image_path:slot.image_path} view={side} mode={rear&&slot.macro_slots.length?'macros':'buttons'} allowedKeys={rear?backButtons:undefined} selectedKey={selectedKey} modifiedKeys={modifiedSet} onSelectKey={selectInput} maxHeight={880}/></LiveSurface></div>
+{rear&&slot.macro_slots.length>0&&<Strip items={slot.macro_slots} choose={selectInput}/>}
+<div className="seqLine"><strong>Presets</strong><button data-testid="buttons-try-toggle" aria-pressed={tryMode} onClick={()=>{setListenMode(false);setTryMode(!tryMode)}}>{tryMode?'Stop testing':'Test input'}</button></div>
+<div className="presets">{([['nintendo','Swap A / B and X / Y'],['tactical','Tactical','B ⇄ R3'],['bumper_jumper','Bumper jumper','A ⇄ LB']] as const).map(([k,title,v])=><button key={k} onClick={()=>applyQuickPreset(k)}>{uiText(title)}{v&&<small>{v}</small>}</button>)}</div>
+<Turn title="Swap left and right sticks" on={config.swapSticks} toggle={()=>setField('swapSticks',!config.swapSticks)}/>
+<Turn title="Invert right stick Y" on={config.invertY} toggle={()=>setField('invertY',!config.invertY)}/>
+<details className="vHelp"><summary>Button guide</summary><HorizonMiniGuide topic="buttons" compact/></details></section></div>
+;
 }
 
 const CURVE_QUICK_PROFILES: {
@@ -991,13 +387,15 @@ const CURVE_QUICK_PROFILES: {
  * Open header with channel switcher, crisp coordinate graph + 5 shapes + 4 game curves + dual vector scope,
  * paired with borderless hairline parameter rows and authentic pill switches. Zero empty voids.
  */
+import type {GameSirModuleProps} from "./GameSirModules";
 export function PS5CurvesView({
+  gs,
   slot,
   featuredGame,
   config,
   onChange,
   onApplyConfig,
-}: SharedProps & { featuredGame: GameEntry | null }) {
+}: SharedProps & { featuredGame: GameEntry | null;gs?:GameSirModuleProps }) {
   const [channel, setChannel] = useState<CurveChannelId>(() => {
     const lDefault =
       config.curves.l_stick.preset === "default" && config.curves.l_stick.innerDeadzone === 0;
@@ -1092,7 +490,40 @@ export function PS5CurvesView({
     setShareNote(`Copied ${code.slice(0, 26)}...`);
   }
 
-  return (
+  const undoCurveKey = `vg.curve.undo.${slot.model_id}.${slot.slot_index}`;
+  const [undoCurveTick, setUndoCurveTick] = useState(0);
+  const savedCommunityUndo =
+    typeof window !== "undefined" ? sessionStorage.getItem(undoCurveKey) : null;
+
+  function handleRevertCommunityCurves() {
+    if (!savedCommunityUndo) return;
+    try {
+      const prior = JSON.parse(savedCommunityUndo);
+      onChange((prev) => ({
+        ...prev,
+        curves: prior.curves ?? prev.curves,
+        gate: prior.gate ?? prev.gate,
+        dirtyCount: prev.dirtyCount + 1,
+      }));
+      if (gs && prior.bank && prior.index != null) {
+        gs.mutateWs((p) => ({
+          ...p,
+          banks: { ...p.banks, [prior.index]: prior.bank },
+        }));
+      }
+      sessionStorage.removeItem(undoCurveKey);
+      setUndoCurveTick((v) => v + 1);
+      setShareNote("Reverted previous curve");
+    } catch {
+      sessionStorage.removeItem(undoCurveKey);
+      setUndoCurveTick((v) => v + 1);
+    }
+  }
+  void undoCurveTick;
+
+const setField=<K extends keyof StudioConfigState,>(key:K,value:StudioConfigState[K])=>onChange(prev=>({...prev,[key]:value,dirtyCount:prev.dirtyCount+1}))
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div
       data-testid="curves-workbench"
       style={{ display: "flex", flexDirection: "column", gap: 18 }}
@@ -1149,6 +580,16 @@ export function PS5CurvesView({
               {ch.label}
             </button>
           ))}
+          {savedCommunityUndo && (
+            <button
+              type="button"
+              onClick={handleRevertCommunityCurves}
+              className="ps5-chip"
+              style={{ height: 32, padding: "0 12px", fontSize: 11.5 }}
+            >
+              Revert Community Curve
+            </button>
+          )}
           <button
             type="button"
             onClick={handleShareCurveCode}
@@ -1419,6 +860,13 @@ export function PS5CurvesView({
             </div>
           </div>
 
+          <InputLab key={slot.slot_index+slot.model_id} slot={slot.slot_index} apply={(left,right)=>onChange(prev=>({
+            ...prev,dirtyCount:prev.dirtyCount+1,curves:{
+              ...prev.curves,
+              l_stick:{...prev.curves.l_stick,innerDeadzone:prev.linkSticks?Math.max(left,right):left},
+              r_stick:{...prev.curves.r_stick,innerDeadzone:prev.linkSticks?Math.max(left,right):right}
+            }
+          }))}/>
           <HorizonMiniGuide topic="curves" compact />
         </div>
 
@@ -1523,15 +971,38 @@ export function PS5CurvesView({
           onClose={() => setAdvancedOpen(false)}
         />
       )}
-    </div>
-  );
+    </div></div>;
+return <><Scene tools={<> <Track name="Smoothing" value={cur.smoothing} max={60} set={smoothing=>patchChannel({smoothing})}/>
+<Track name="Vertical speed" min={40} max={180} value={config.verticalLookSpeed} set={n=>setField('verticalLookSpeed',n)}/>
+<Pick title={gs?"Stick movement":"Gate"} value={config.gate} items={[{id:"Circular",label:"Circular"},{id:"Square",label:gs?"Raw · square":"Square"}]} choose={g=>{
+ onChange(p=>({...p,gate:g,rawBypass:gs?g==="Square":p.rawBypass,dirtyCount:p.dirtyCount+1}));
+ gs?.mutateWs(p=>{const b=p.banks[p.activeBank],square=g==="Square"?1:0;return {...p,banks:{...p.banks,[p.activeBank]:{...b,left_stick:{...b.left_stick,square},right_stick:{...b.right_stick,square}}}}})
+}}/>
+<Pick title="Deadzone shape" value={config.shape} items={['Radial','Axial','Hybrid']} choose={s=>setField('shape',s)}/>
+{([['autoFixDrift','Correct drift'],['rawBypass','Raw input'],['invertY','Invert Y'],['swapSticks','Swap sticks']] as const).map(([k,n])=><Turn key={k} title={uiText(n)} on={config[k]} toggle={()=>setField(k,!config[k])}/> )} </>} tid="curves-workbench" title="Response" info={slot.display_name} more={openDeep} extra="Spline editor & curve codes"
+stage={<svg ref={svgRef} viewBox="0 0 340 200" className="vCurve" onPointerMove={onSvgPointerMove} onPointerUp={()=>setDragging(null)} onPointerCancel={()=>setDragging(null)}>
+<defs><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop stopColor="#bde5ff" stopOpacity=".25"/><stop offset="1" stopColor="#bde5ff" stopOpacity="0"/></linearGradient></defs>
+{[0,25,50,75,100].map(n=><g key={n}><path d={'M'+(26+n*2.88)+' 20v158 M26 '+(178-n*1.58)+'h288'} stroke="white" strokeOpacity=".14" strokeWidth=".45"/><text x={26+n*2.88} y="191" textAnchor="middle">{n}</text><text x="18" y={180-n*1.58} textAnchor="end">{n}</text></g>)}
+<path d="M26 178L314 20" stroke="white" strokeOpacity=".42" strokeDasharray="3 3" strokeWidth=".7"/>
+<rect x="26" width={cur.innerDeadzone*2.88} y="20" height="158" fill="#b3c4da30"/><rect x={26+cur.outerFull*2.88} width={(100-cur.outerFull)*2.88} y="20" height="158" fill="#c5dbef24"/>
+<polygon fill="url(#shade)" points={curvePts+' 314,178'}/><polyline points={curvePts} stroke="#eaf6ff" fill="none" strokeWidth="1.8"/>
+{activeCurveNodes01.length===4&&([1,2] as const).map(i=><g key={i} transform={'translate('+(26+activeCurveNodes01[i].x*288)+','+(178-activeCurveNodes01[i].y*158)+')'} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setDragging(i)}} style={{cursor:'grab'}}><circle r="10" fill="#bbe0ff35"/><circle r="4.5" fill="#fff" stroke="#355164"/></g>)}</svg>}
+caption={<><span>Input　{liveInputMag}%</span><span>Output　{Math.round(liveOutputMag)}%</span>{savedCommunityUndo&&<button type="button" onClick={handleRevertCommunityCurves}>Revert community curve</button>}<button onClick={handleShareCurveCode}>{shareNote||'Share curve'}<Open/></button></>}>
+<Strip items={[{id:'l_stick',label:'Left stick'},{id:'r_stick',label:'Right stick'},{id:'lt',label:'LT'},{id:'rt',label:'RT'}]} value={channel} choose={setChannel}/>
+<Pick title="Response curve" items={[...Object.entries(CURVE_PRESETS).map(([id,v])=>({id,label:v.label})),{id:'custom',label:'Custom'}]} value={activeCurveNodes01.length>4||!(['p1x','p1y','p2x','p2y'] as const).every(k=>cur[k]===CURVE_PRESETS[cur.preset]?.[k])?'custom':cur.preset} choose={id=>{if(!(id in CURVE_PRESETS)){openDeep();return}const {p1x,p1y,p2x,p2y}=CURVE_PRESETS[id as keyof typeof CURVE_PRESETS];patchChannel({preset:id as keyof typeof CURVE_PRESETS,p1x,p1y,p2x,p2y,splineNodes:[]})}}/>
+<Track name={isGameSirModel(slot.model_id)?"Curve deadzone":"Inner deadzone"} max={35} value={cur.innerDeadzone} set={innerDeadzone=>patchChannel({innerDeadzone})}/>
+<Track name="Outer threshold" min={55} value={cur.outerFull} set={outerFull=>patchChannel({outerFull})}/>
+<Track name="Anti-deadzone" max={25} value={cur.antiDeadzone} set={antiDeadzone=>patchChannel({antiDeadzone})}/>
+{gs&&isStick&&slot.model_id.endsWith("8k")&&<Track name="Controller deadzone" min={0} max={20} step={.1} value={gs.ws.dzPrecise[channel==="l_stick"?"lsStart":"rsStart"]} set={v=>gs.mutateWs(p=>({...p,dzPrecise:{...p.dzPrecise,...(config.linkSticks?{lsStart:v,rsStart:v}:{[channel==="l_stick"?"lsStart":"rsStart"]:v})}}))}/>}
+{isStick&&<Turn title="Link both sticks" on={config.linkSticks} toggle={()=>setField('linkSticks',!config.linkSticks)}/>}
+</Scene></>;
 }
 
 /**
  * Spatial Trigger Stops & Rapid-Trigger Workbench (ZERO stretched height or voids):
  * Clean dual-column LT & RT stacks with top visual travel/curve monitor + hairline slider/selector rows.
  */
-export function PS5TriggerStopsView({ slot, config, onChange, onApplyConfig }: SharedProps) {
+export function PS5TriggerStopsView({ slot, config, onChange, onApplyConfig, gs }: SharedProps & {gs?:GameSirModuleProps}) {
   const liveGamepad = useLiveGamepad(slot.slot_index, true, 40);
   const liveTriggers = {
     lt: Math.round(liveGamepad.lt * 100),
@@ -1584,7 +1055,23 @@ export function PS5TriggerStopsView({ slot, config, onChange, onApplyConfig }: S
     { id: "rt", title: "Right Trigger (RT)", live: liveTriggers.rt },
   ];
 
-  return (
+const setField=<K extends keyof StudioConfigState,>(key:K,value:StudioConfigState[K])=>onChange(prev=>({...prev,[key]:value,dirtyCount:prev.dirtyCount+1}))
+const channelTools=(t:"lt"|"rt")=>{
+const a=`${t}Actuation` as const,r=`${t}Release` as const,ch=config.curves[t]
+const patch=(values:Partial<typeof ch>)=>{
+ setField('curves',{...config.curves,[t]:{...ch,...values}});
+ gs?.mutateWs(p=>({...p,dzPrecise:{...p.dzPrecise,[t+"Start"]:values.innerDeadzone??p.dzPrecise[t==="lt"?"ltStart":"rtStart"],[t+"End"]:values.outerFull??p.dzPrecise[t==="lt"?"ltEnd":"rtEnd"]}}))
+}
+return <section key={t}><div className="seqLine"><strong>{t==='lt'?'Left trigger':'Right trigger'}</strong><span>{liveTriggers[t]}%</span></div>
+<div className="vBars"><i><u style={{width:liveTriggers[t]+'%'}}/><em style={{left:config.rapidTriggerMm[a]*50+'%'}}/></i></div>
+<Pick title="Stop" items={['Full','Medium','Hair']} value={config.triggerStopLevel[t]} choose={s=>setStop(t,s)}/>
+{([[a,'Actuation'],[r,'Release']] as const).map(([key,label])=><Track key={key} name={label} value={config.rapidTriggerMm[key]} min={.1} max={key===a?2:1.5} step={.05} suffix={config.rapidTriggerMm[key].toFixed(2)+' mm'} set={v=>setField('rapidTriggerMm',{...config.rapidTriggerMm,[key]:v})}/>)}
+<Track name="Inner deadzone" value={ch.innerDeadzone} max={35} set={v=>patch({innerDeadzone:v})}/>
+<Track name="Dual-stage full pull" value={ch.outerFull} min={55} set={v=>patch({outerFull:v})}/>
+<Track name="Anti-deadzone" value={ch.antiDeadzone} max={25} set={v=>patch({antiDeadzone:v})}/>
+</section>}
+
+ const [full,expand]=useState(false); const openDeep=()=>expand(true);if(full)return <div className="vDeep"><button className="vBack" onClick={()=>expand(false)}><Back/>Back to controls</button>
     <div data-testid="ps5-triggers-workbench" style={{ display: "flex", flexDirection: "column", gap: 18 }}>
       {/* Top Spatial Header */}
       <header
@@ -1899,6 +1386,18 @@ export function PS5TriggerStopsView({ slot, config, onChange, onApplyConfig }: S
           onClose={() => setAdvancedOpen(false)}
         />
       )}
-    </div>
-  );
+    </div></div>;
+return <><Scene tid="ps5-triggers-workbench" title="Triggers" info={slot.display_name} more={openDeep} extra="Trigger tests & presets" stage={<div className="pullGraph">{(["lt","rt"] as const).map(t=>{
+ const curve=config.curves[t],pts=curve.splineNodes?.length>4?curve.splineNodes.map(p=>({x:p.x>1?p.x/100:p.x,y:p.y>1?p.y/100:p.y})):[{x:0,y:0},{x:curve.p1x/100,y:curve.p1y/100},{x:curve.p2x/100,y:curve.p2y/100},{x:1,y:1}];
+ const y=(x:number)=>{const u=Math.min(1,Math.max(0,(x-curve.innerDeadzone)/Math.max(1,curve.outerFull-curve.innerDeadzone)));return 108-(u>0?curve.antiDeadzone+(100-curve.antiDeadzone)*evaluateSplineJS(pts,u):0)};
+ return <section key={t}><strong>{t.toUpperCase()}　{liveTriggers[t]}%</strong><svg viewBox="0 0 216 118">{[0,1,2,3,4].map(i=><path key={i} d={`M8 ${8+25*i}h200M${8+50*i} 8v100`} stroke="#ffffff27" fill="none"/>)}
+ <polyline points={Array.from({length:101},(_,x)=>[8+2*x,y(x)].join(",")).join(" ")} fill="none" stroke="#b8deff" strokeWidth={2}/><circle cx={8+liveTriggers[t]*2} cy={y(liveTriggers[t])} r={4} fill="white"/></svg></section>
+ })}</div>} caption={<span>{liveGamepad.connected?"Live trigger travel":"Input preview · connect to test"}　 /　 Output curve</span>}
+ tools={gs?<div className="twin" data-testid="gamesir-triggers-extension">{(["lt","rt"] as const).map(t=>{
+ const hair=gs.ws.banks[gs.ws.activeBank][t].hair_trigger;
+ const update=(change:Partial<typeof hair>)=>gs.mutateWs(p=>{const b=p.banks[p.activeBank];return {...p,banks:{...p.banks,[p.activeBank]:{...b,[t]:{...b[t],hair_trigger:{...b[t].hair_trigger,...change}}}}}});
+ return <section key={t}><Pick title={t.toUpperCase()+" hardware"} items={["Analog","Adaptive","Fixed"]} value={hair.enabled?hair.mode===2?"Fixed":"Adaptive":"Analog"} choose={v=>{update({enabled:v!=="Analog",mode:v==="Fixed"?2:1});if(v==="Analog"&&config.triggerStopLevel[t]==="Hair")setStop(t,"Full")}}/>
+ {hair.enabled&&getGameSirModelSpec(slot.model_id)?.hasHairTriggerThresholds&&<><Track name="Activation" value={hair.start} set={start=>update({start})}/><Track name="Reset" value={hair.end} set={end=>update({end})}/></>}</section>
+ })}</div>:undefined}>
+<div className="twin">{(['lt','rt'] as const).map(channelTools)}</div></Scene></>;
 }

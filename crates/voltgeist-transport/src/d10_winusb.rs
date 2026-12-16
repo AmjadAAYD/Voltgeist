@@ -222,10 +222,37 @@ mod win_d10 {
     }
 
     fn enumerate_d10_winusb_paths() -> Vec<(String, String)> {
+        enumerate_interfaces(D10_WINUSB_GUID, false)
+    }
+
+    pub(super) fn xusb_paths() -> Vec<(String,String)> {
+        enumerate_interfaces(Guid {
+            data1: 0xEC87F1E3, data2: 0xC13B, data3: 0x4100,
+            data4: [0xB5,0xF7,0x8B,0x84,0xD5,0x42,0x60,0xCB],
+        }, true)
+    }
+
+    fn physical_usb_parent(node:u32) -> bool {
+        #[link(name="cfgmgr32")]
+        extern "system" {
+            fn CM_Get_Parent(parent:*mut u32,child:u32,flags:u32)->u32;
+            fn CM_Get_Device_IDW(node:u32,buffer:*mut u16,size:u32,flags:u32)->u32;
+        }
+        let mut parent=0;
+        let mut id=[0u16;512];
+        // Require an actual USB hub rather than the virtual Xbox bus.
+        unsafe {
+            if CM_Get_Parent(&mut parent,node,0)!=0 ||
+                CM_Get_Device_IDW(parent,id.as_mut_ptr(),id.len() as u32,0)!=0 { return false; }
+        }
+        String::from_utf16_lossy(&id[..4]).eq_ignore_ascii_case("USB\\")
+    }
+
+    fn enumerate_interfaces(guid: Guid, xusb: bool) -> Vec<(String, String)> {
         let mut out = Vec::new();
         unsafe {
             let set = SetupDiGetClassDevsW(
-                &D10_WINUSB_GUID,
+                &guid,
                 null(),
                 0,
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
@@ -237,11 +264,11 @@ mod win_d10 {
             loop {
                 let mut if_data = SpDeviceInterfaceData {
                     cb_size: size_of::<SpDeviceInterfaceData>() as u32,
-                    interface_class_guid: D10_WINUSB_GUID,
+                    interface_class_guid: guid,
                     flags: 0,
                     reserved: 0,
                 };
-                if SetupDiEnumDeviceInterfaces(set, null(), &D10_WINUSB_GUID, idx, &mut if_data) == 0
+                if SetupDiEnumDeviceInterfaces(set, null(), &guid, idx, &mut if_data) == 0
                 {
                     break;
                 }
@@ -249,7 +276,7 @@ mod win_d10 {
 
                 let mut dev_info = SpDevinfoData {
                     cb_size: size_of::<SpDevinfoData>() as u32,
-                    class_guid: D10_WINUSB_GUID,
+                    class_guid: guid,
                     dev_inst: 0,
                     reserved: 0,
                 };
@@ -309,7 +336,10 @@ mod win_d10 {
                     || id_up.starts_with("USB\\VID_045E&PID_028E\\")
                     || path_lo.contains("vid_2345&pid_e062")
                     || id_up.starts_with("USB\\VID_2345&PID_E062\\");
-                if is_d10 {
+                let eligible = if xusb {
+                    crate::x01::physical_candidate(&id_up) && physical_usb_parent(dev_info.dev_inst)
+                } else { is_d10 };
+                if eligible {
                     out.push((path, instance_id));
                 }
             }
@@ -611,3 +641,6 @@ pub fn pulse_d10_winusb_rumble(
 ) -> Result<String, String> {
     win_d10::pulse_rumble(left_pct, right_pct, duration_ms)
 }
+
+#[cfg(target_os="windows")]
+pub(crate) fn xusb_paths() -> Vec<(String,String)> { win_d10::xusb_paths() }

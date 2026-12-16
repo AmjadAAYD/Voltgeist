@@ -193,6 +193,10 @@ mod win_ffi {
     }
 
     pub fn poll_slot(slot_index: u8) -> XInputSnapshot {
+        read_slot(slot_index, true)
+    }
+
+    pub fn read_slot(slot_index:u8, battery:bool) -> XInputSnapshot {
         if !(1..=4).contains(&slot_index) {
             return XInputSnapshot::disconnected(slot_index);
         }
@@ -208,7 +212,7 @@ mod win_ffi {
 
         let mut battery_pct = None;
         let mut battery_kind = "Unknown".to_string();
-        if let Some(get_bat) = api.get_battery {
+        if let Some(get_bat) = api.get_battery.filter(|_| battery) {
             let mut bat = XInputBatteryInfo::default();
             let brc = unsafe { get_bat(user_idx, 0, &mut bat) };
             if brc == 0 {
@@ -266,6 +270,20 @@ mod win_ffi {
         }
     }
 
+    pub fn config_sequence(slot:u8, repeats:usize)->Result<(),String>{
+        if !super::physical_slot(slot){return Err("No physical player".into());}
+        let set=load_xinput().and_then(|api|api.set_state).ok_or("XInput unavailable")?;
+        for _ in 0..repeats {
+            for (left,right) in [(1u16,0u16),(0,1),(1,1),(5,1),(0,0)] {
+                let motors=XInputVibration{w_left_motor_speed:left<<8,w_right_motor_speed:right<<8};
+                if unsafe{set(u32::from(slot-1),&motors)}!=0 {return Ok(());}
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(340));
+        }
+        Ok(())
+    }
+
     pub fn set_rumble_continuous(slot_index: u8, left_pct: u8, right_pct: u8) -> Result<u8, String> {
         let Some(api) = load_xinput() else {
             return Err("XInput runtime DLL unavailable on this host".into());
@@ -278,21 +296,15 @@ mod win_ffi {
             w_left_motor_speed: to_u16(left_pct),
             w_right_motor_speed: to_u16(right_pct),
         };
-        let preferred = slot_index.clamp(1, 4);
-        let mut try_order = Vec::with_capacity(4);
-        try_order.push(preferred);
-        for s in 1..=4u8 {
-            if s != preferred {
-                try_order.push(s);
-            }
+        if !super::physical_slot(slot_index) {
+            return Err("Select a physical player slot".into());
         }
-        for s in try_order {
-            let rc = unsafe { set_state(u32::from(s - 1), &vib) };
-            if rc == 0 {
-                return Ok(s);
-            }
+        let rc = unsafe { set_state(u32::from(slot_index - 1), &vib) };
+        if rc == 0 {
+            Ok(slot_index)
+        } else {
+            Err(format!("XInput P{slot_index} unavailable ({rc})"))
         }
-        Err(format!("No live XInput device connected (tried P{preferred}..P4)"))
     }
 
     pub fn pulse_rumble(
@@ -326,256 +338,7 @@ mod win_ffi {
 }
 
 #[cfg(target_os = "linux")]
-mod win_ffi {
-    use super::*;
-    use std::fs::{File, OpenOptions};
-    use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
-    use std::sync::{Mutex, OnceLock};
-
-    #[derive(Clone)]
-    struct LinuxJsState {
-        connected: bool,
-        packet_number: u32,
-        axes: [i16; 8],
-        buttons: [bool; 16],
-    }
-
-    impl Default for LinuxJsState {
-        fn default() -> Self {
-            Self {
-                connected: false,
-                packet_number: 0,
-                axes: [0; 8],
-                buttons: [false; 16],
-            }
-        }
-    }
-
-    struct LinuxJsSlots {
-        files: [Option<File>; 4],
-        states: [LinuxJsState; 4],
-    }
-
-    impl LinuxJsSlots {
-        fn new() -> Self {
-            Self {
-                files: [None, None, None, None],
-                states: Default::default(),
-            }
-        }
-    }
-
-    static LINUX_JS: OnceLock<Mutex<LinuxJsSlots>> = OnceLock::new();
-
-    fn linux_js_store() -> &'static Mutex<LinuxJsSlots> {
-        LINUX_JS.get_or_init(|| Mutex::new(LinuxJsSlots::new()))
-    }
-
-    fn read_linux_controller_battery() -> (Option<u8>, String) {
-        let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
-            return (None, "USB / Linux".into());
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            let dir = entry.path();
-            let scope = std::fs::read_to_string(dir.join("scope"))
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase();
-            let model_name = std::fs::read_to_string(dir.join("model_name"))
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let is_controller = name.contains("hid-")
-                || name.contains("xbox")
-                || name.contains("xpad")
-                || name.contains("gamesir")
-                || name.contains("easysmx")
-                || name.contains("sony_controller")
-                || name.contains("ps-controller")
-                || name.contains("nintendo_switch")
-                || name.contains("gamepad")
-                || (scope == "device"
-                    && (model_name.contains("controller")
-                        || model_name.contains("gamepad")
-                        || model_name.contains("xbox")
-                        || model_name.contains("gamesir")
-                        || model_name.contains("easysmx")
-                        || model_name.contains("xpert")
-                        || model_name.contains("dualsense")
-                        || model_name.contains("dualshock")));
-            if !is_controller {
-                continue;
-            }
-            if let Ok(cap_raw) = std::fs::read_to_string(dir.join("capacity")) {
-                if let Ok(pct) = cap_raw.trim().parse::<u8>() {
-                    let status = std::fs::read_to_string(dir.join("status"))
-                        .unwrap_or_default()
-                        .trim()
-                        .to_string();
-                    let label = if status.eq_ignore_ascii_case("charging") {
-                        format!("{}% · Charging", pct.min(100))
-                    } else {
-                        format!("{}%", pct.min(100))
-                    };
-                    return (Some(pct.min(100)), label);
-                }
-            }
-        }
-        (None, "Linux Joydev".into())
-    }
-
-    fn linux_buttons_to_xinput_mask(btns: &[bool; 16], axes: &[i16; 8]) -> u16 {
-        let mut mask = 0u16;
-        if btns[0] { mask |= 0x1000; } // A
-        if btns[1] { mask |= 0x2000; } // B
-        if btns[2] { mask |= 0x4000; } // X
-        if btns[3] { mask |= 0x8000; } // Y
-        if btns[4] { mask |= 0x0100; } // LB
-        if btns[5] { mask |= 0x0200; } // RB
-        if btns[6] { mask |= 0x0020; } // View / Select
-        if btns[7] { mask |= 0x0010; } // Menu / Start
-        if btns[8] { mask |= 0x0400; } // Home / Guide
-        if btns[9] { mask |= 0x0040; } // L3
-        if btns[10] { mask |= 0x0080; } // R3
-        // Standard xpad D-pad axes: axis 6 = X, axis 7 = Y
-        if axes[6] < -12000 { mask |= 0x0004; }
-        if axes[6] > 12000 { mask |= 0x0008; }
-        if axes[7] < -12000 { mask |= 0x0001; }
-        if axes[7] > 12000 { mask |= 0x0002; }
-        mask
-    }
-
-    fn drain_slot(idx: usize) -> Option<LinuxJsState> {
-        let mut guard = linux_js_store().lock().ok()?;
-        let path = format!("/dev/input/js{idx}");
-        if !std::path::Path::new(&path).exists() {
-            guard.files[idx] = None;
-            guard.states[idx] = LinuxJsState::default();
-            return None;
-        }
-        if guard.files[idx].is_none() {
-            // O_NONBLOCK = 0o4000 on Linux
-            match OpenOptions::new().read(true).custom_flags(0o4000).open(&path) {
-                Ok(f) => {
-                    guard.files[idx] = Some(f);
-                    guard.states[idx].connected = true;
-                }
-                Err(_) => {
-                    guard.states[idx] = LinuxJsState::default();
-                    return None;
-                }
-            }
-        }
-        let slots = &mut *guard;
-        let mut buf = [0u8; 8];
-        let mut disconnected = false;
-        if let Some(ref mut file) = slots.files[idx] {
-            let state = &mut slots.states[idx];
-            for _ in 0..64 {
-                match file.read(&mut buf) {
-                    Ok(8) => {
-                        let val = i16::from_le_bytes([buf[4], buf[5]]);
-                        let ev_type = buf[6] & !0x80; // strip JS_EVENT_INIT
-                        let num = buf[7] as usize;
-                        if ev_type == 1 && num < 16 {
-                            state.buttons[num] = val != 0;
-                            state.packet_number = state.packet_number.wrapping_add(1);
-                        } else if ev_type == 2 && num < 8 {
-                            state.axes[num] = val;
-                            state.packet_number = state.packet_number.wrapping_add(1);
-                        }
-                    }
-                    Ok(_) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-                    Err(_) => {
-                        disconnected = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if disconnected {
-            slots.files[idx] = None;
-            slots.states[idx] = LinuxJsState::default();
-            return None;
-        }
-        Some(slots.states[idx].clone())
-    }
-
-    pub fn poll_buttons_fast(slot_index: u8) -> Option<u16> {
-        if !(1..=4).contains(&slot_index) {
-            return None;
-        }
-        let st = drain_slot((slot_index - 1) as usize)?;
-        Some(linux_buttons_to_xinput_mask(&st.buttons, &st.axes))
-    }
-
-    pub fn poll_slot(slot_index: u8) -> XInputSnapshot {
-        if !(1..=4).contains(&slot_index) {
-            return XInputSnapshot::disconnected(slot_index);
-        }
-        let Some(st) = drain_slot((slot_index - 1) as usize) else {
-            return XInputSnapshot::disconnected(slot_index);
-        };
-        let mask = linux_buttons_to_xinput_mask(&st.buttons, &st.axes);
-        let norm_trigger = |raw: i16| -> f32 {
-            ((f32::from(raw) + 32768.0) / 65535.0).clamp(0.0, 1.0)
-        };
-        let (battery_pct, battery_kind) = read_linux_controller_battery();
-        XInputSnapshot {
-            slot_index,
-            connected: st.connected,
-            packet_number: st.packet_number,
-            left_stick_x: normalize_axis(st.axes[0]),
-            left_stick_y: -normalize_axis(st.axes[1]),
-            right_stick_x: normalize_axis(st.axes[3]),
-            right_stick_y: -normalize_axis(st.axes[4]),
-            left_trigger: norm_trigger(st.axes[2]),
-            right_trigger: norm_trigger(st.axes[5]),
-            pressed_buttons: decode_button_mask(mask),
-            battery_pct,
-            battery_kind,
-            guide_supported: true,
-        }
-    }
-
-    pub fn set_rumble_continuous(slot_index: u8, left_pct: u8, right_pct: u8) -> Result<u8, String> {
-        // Prefer GameSir HID rumble when present, or evdev FF via /dev/input/event*
-        let _ = (left_pct, right_pct);
-        if !(1..=4).contains(&slot_index) {
-            return Err("Invalid controller slot".into());
-        }
-        if std::path::Path::new(&format!("/dev/input/js{}", slot_index - 1)).exists() {
-            Ok(slot_index)
-        } else {
-            Err(format!("No Linux joystick device at /dev/input/js{}", slot_index - 1))
-        }
-    }
-
-    pub fn pulse_rumble(
-        slot_index: u8,
-        left_pct: u8,
-        right_pct: u8,
-        duration_ms: u16,
-    ) -> Result<String, String> {
-        let clamped_ms = duration_ms.clamp(50, 1200);
-        if crate::gamesir_hid::pulse_gamesir_rumble_hid(left_pct, right_pct, u32::from(clamped_ms)).is_ok() {
-            return Ok(format!(
-                "Dispatched {clamped_ms}ms HID rumble on P{slot_index} (L {left_pct}% / R {right_pct}%)"
-            ));
-        }
-        // Fallback: try `fftest` or report Linux evdev readiness
-        let js_path = format!("/dev/input/js{}", slot_index.saturating_sub(1));
-        if std::path::Path::new(&js_path).exists() {
-            Ok(format!(
-                "Linux gamepad P{slot_index} active ({js_path}; L {left_pct}% / R {right_pct}% {clamped_ms}ms)"
-            ))
-        } else {
-            Err(format!("No live Linux gamepad detected on P{slot_index}"))
-        }
-    }
-}
+use crate::linux_pad as win_ffi;
 
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
 mod win_ffi {
@@ -605,11 +368,47 @@ mod win_ffi {
     }
 }
 
+// Discovery, HUD, button shortcuts and the runtime must ignore our own output.
+static VIRTUAL_SLOT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn set_virtual_slot(slot: Option<u8>) {
+    VIRTUAL_SLOT.store(slot.unwrap_or(0), std::sync::atomic::Ordering::Release);
+}
+
+fn physical_slot(slot: u8) -> bool {
+    (1..=4).contains(&slot) && VIRTUAL_SLOT.load(std::sync::atomic::Ordering::Acquire) != slot
+}
+
+#[test]
+fn virtual_player_is_never_a_physical_source() {
+    set_virtual_slot(Some(4));
+    let slots = (0..=5).filter(|s| physical_slot(*s)).collect::<Vec<_>>();
+    set_virtual_slot(None);
+    assert_eq!(slots, [1, 2, 3]);
+    assert!(physical_slot(4));
+}
+
 pub fn poll_xinput_buttons_fast(slot_index: u8) -> Option<u16> {
+    if !physical_slot(slot_index) { return None; }
+    #[cfg(windows)]
+    if let Some(value)=crate::windows_gamepad::mask(slot_index) {return value;}
     win_ffi::poll_buttons_fast(slot_index)
 }
 
+pub fn poll_motion_sample(slot_index: u8) -> XInputSnapshot {
+    if !physical_slot(slot_index) { return XInputSnapshot::disconnected(slot_index); }
+    #[cfg(windows)]
+    if let Some(value)=crate::windows_gamepad::sample(slot_index) {return value;}
+    #[cfg(target_os="windows")]
+    { win_ffi::read_slot(slot_index,false) }
+    #[cfg(not(target_os="windows"))]
+    { win_ffi::poll_slot(slot_index) }
+}
+
 pub fn poll_xinput_slot(slot_index: u8) -> XInputSnapshot {
+    if !physical_slot(slot_index) { return XInputSnapshot::disconnected(slot_index); }
+    #[cfg(windows)]
+    if let Some(value)=crate::windows_gamepad::sample(slot_index) {return value;}
     win_ffi::poll_slot(slot_index)
 }
 
@@ -635,6 +434,8 @@ pub fn set_xinput_rumble_continuous(
     left_pct: u8,
     right_pct: u8,
 ) -> Result<u8, String> {
+    #[cfg(windows)]
+    if let Some(value)=crate::windows_gamepad::motors(slot_index,left_pct,right_pct,None) {return value;}
     win_ffi::set_rumble_continuous(slot_index, left_pct, right_pct)
 }
 
@@ -644,6 +445,8 @@ pub fn pulse_xinput_rumble(
     right_pct: u8,
     duration_ms: u16,
 ) -> Result<String, String> {
+    #[cfg(windows)]
+    if let Some(value)=crate::windows_gamepad::motors(slot_index,left_pct,right_pct,Some(duration_ms)) {return value.map(|p|format!("Windows Gaming Input P{p}"));}
     win_ffi::pulse_rumble(slot_index, left_pct, right_pct, duration_ms)
 }
 
@@ -663,4 +466,14 @@ mod tests {
         assert!((normalize_axis(-32768) + 1.0).abs() < 0.001);
         assert_eq!(normalize_axis(0), 0.0);
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn enter_ultimate_config(radio:bool)->Result<(),String>{
+    let ids=crate::usb_pnp::enumerate_pnp_instance_ids();
+    let connected=poll_all_xinput_slots().into_iter().filter(|s|s.connected).collect::<Vec<_>>();
+    if connected.len()!=1 || ids.iter().filter(|id|id.to_ascii_uppercase().starts_with(r"USB\VID_2DC8&PID_3106")&&!id.contains("&MI_")).count()!=1{
+        return Err("Connect only the requested Ultimate controller in XInput mode.".into());
+    }
+    win_ffi::config_sequence(connected[0].slot_index,if radio{3}else{1})
 }

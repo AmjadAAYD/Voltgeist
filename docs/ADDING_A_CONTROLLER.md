@@ -88,7 +88,7 @@ If your controller **does** expose GameSir's `VID 0x3537` Usage Page `0xFFF0` in
 
 ### 4.1 HID Framing & Transport Rules
 - **Windows:** Opens the `0xFFF0` HID collection non-exclusively (`FILE_SHARE_READ | FILE_SHARE_WRITE`, `FILE_FLAG_OVERLAPPED`). Zero Zadig or WinUSB driver replacement needed.
-- **Linux:** Uses `/dev/hidraw*` with `packaging/linux/99-voltgeist-controllers.rules`.
+- **Linux:** Uses `/dev/hidraw*` with `packaging/linux/70-voltgeist-controllers.rules`.
 - **Report IDs (64-byte packets, 58 bytes payload per chunk):**
   - `0x0F` (`GAMESIR_OUTPUT_REPORT_ID`): Host -> Controller command packet.
   - `0x10` (`GAMESIR_RESPONSE_REPORT_ID`): Controller -> Host ACK / bank read data.

@@ -1,3 +1,4 @@
+import {eightbitdoModels} from "../lib/eightbitdoModels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { backend, isGameSirModel, type PlayerSlot } from "../bridge";
 import { playCue } from "../audio";
@@ -10,6 +11,7 @@ const CONTROLLER_CHOICES = [
   { id: "gamesir_cyclone_2", label: "GameSir Cyclone 2" },
   { id: "gamesir_tarantula_pro_8k", label: "GameSir Tarantula Pro 8K" },
   { id: "gamesir_g7_se", label: "GameSir G7 SE" },
+  ...eightbitdoModels.map(m=>({id:m.id,label:m.name})),
   { id: "x20_pro", label: "EasySMX X20 Pro" },
   { id: "x20", label: "EasySMX X20" },
   { id: "dune", label: "EasySMX Dune 8K" },
@@ -108,6 +110,7 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
   const [reportCopied, setReportCopied] = useState(false);
   const lastTickRef = useRef<number>(Date.now());
 
+  const isEight = scanController.startsWith("eightbitdo_");
   const isGsSelected = isGameSirModel(scanController);
   const controllerLabel =
     CONTROLLER_CHOICES.find((c) => c.id === scanController)?.label || scanController;
@@ -490,13 +493,13 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
                 style={{ padding: "18px 20px", display: "flex", flexDirection: "column", gap: 10 }}
               >
                 <div style={{ fontSize: 15.5, fontWeight: 600, color: "#FFFFFF" }}>
-                  Safe Official Firmware Portal ({isGsSelected ? "GameSir" : "EasySMX"})
+                  Safe Official Firmware Portal ({isEight ? "8BitDo" : isGsSelected ? "GameSir" : "EasySMX"})
                 </div>
                 <p style={{ margin: 0, fontSize: 13.5, color: "rgba(214, 228, 244, 0.84)", lineHeight: 1.55 }}>
-                  For your hardware safety, Voltgeist permanently blocks OTA firmware writes so it can never brick your controller. Use the official manufacturer updater directly:
+                  Voltgeist does not install firmware. Use the manufacturer’s support tools for your exact model.
                 </p>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "rgba(205, 222, 242, 0.82)", lineHeight: 1.65 }}>
-                  {isGsSelected ? (
+                  {isEight ? <li>Check the exact model and revision with 8BitDo Support.</li> : isGsSelected ? (
                     <>
                       <li>Connect your {controllerLabel} via a direct wired USB-C cable to a rear PC port.</li>
                       <li>Open GameSir Nexus (Xbox/G7 series) or GameSir Connect (Cyclone 2 / Tarantula Pro / G7 Pro 8K) to apply verified firmware updates.</li>
@@ -514,7 +517,7 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
                     type="button"
                     onClick={() => {
                       playCue("enter");
-                      const targetUrl = isGsSelected
+                      const targetUrl = isEight ? "https://support.8bitdo.com/" : isGsSelected
                         ? "https://www.gamesir.hk/pages/tutorial-how-to-use-gamesir-nexus"
                         : "https://www.easysmx.com/pages/download-driver";
                       void backend.openExternalUrl(targetUrl).catch(() => {});
@@ -522,7 +525,7 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
                     className="ps5-frosted-pill-primary"
                     style={{ height: 40, padding: "0 22px", fontSize: 13.5 }}
                   >
-                    Open Official {isGsSelected ? "GameSir" : "EasySMX"} Firmware Page
+                    Open Official {isEight ? "8BitDo" : isGsSelected ? "GameSir" : "EasySMX"} Firmware Page
                   </button>
                 </div>
               </div>
@@ -542,7 +545,7 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
                 <ol style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: "rgba(205, 222, 242, 0.84)", lineHeight: 1.7 }}>
                   <li>Close Voltgeist completely (Quit from the system tray so no HID handle is open).</li>
                   <li>
-                    {isGsSelected
+                    {isEight ? "Contact 8BitDo Support for your exact hardware revision." : isGsSelected
                       ? "Open GameSir Discord / Official Support or GameSir Connect -> Firmware History to download the signed rollback utility for your exact model."
                       : "Download the previous signed firmware package from EasySMX Official Support or their official Discord firmware channel."}
                   </li>
@@ -555,7 +558,7 @@ export function FeedbackSupportPanel({ activeSlot }: { activeSlot: PlayerSlot | 
                     type="button"
                     onClick={() => {
                       playCue("enter");
-                      const targetUrl = isGsSelected
+                      const targetUrl = isEight ? "https://support.8bitdo.com/" : isGsSelected
                         ? "https://www.gamesir.hk/pages/ask-for-help"
                         : "https://www.easysmx.com/pages/contact-us";
                       void backend.openExternalUrl(targetUrl).catch(() => {});

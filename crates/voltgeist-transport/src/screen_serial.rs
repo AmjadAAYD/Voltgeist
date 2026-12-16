@@ -30,7 +30,55 @@ pub fn is_valid_com_port_name(name: &str) -> bool {
 mod win_com {
     use super::*;
     use std::ffi::c_void;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
+
+    // Baseline COM ports seen before VID_EEEF&PID_268A appeared, plus first-seen timestamp
+    // so freshly plugged-in White Flash Mode controllers finish their 3000 ms boot settle.
+    static BASELINE_COM_PORTS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    static FIRST_SEEN_EEEF_PORT: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+
+    fn record_port_first_seen(port: &str) {
+        let store = FIRST_SEEN_EEEF_PORT.get_or_init(|| Mutex::new(None));
+        if let Ok(mut guard) = store.lock() {
+            let same = guard
+                .as_ref()
+                .is_some_and(|(p, _)| p.eq_ignore_ascii_case(port));
+            if !same {
+                *guard = Some((port.to_ascii_uppercase(), Instant::now()));
+            }
+        }
+    }
+
+    fn wait_for_post_plug_settle(port: &str) {
+        let store = FIRST_SEEN_EEEF_PORT.get_or_init(|| Mutex::new(None));
+        let wait = store.lock().ok().and_then(|guard| {
+            guard.as_ref().and_then(|(p, seen_at)| {
+                if p.eq_ignore_ascii_case(port) {
+                    let elapsed = seen_at.elapsed();
+                    let target = Duration::from_millis(3000);
+                    if elapsed < target {
+                        Some(target - elapsed)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            })
+        });
+        if let Some(rem) = wait {
+            std::thread::sleep(rem);
+        }
+    }
+
+    fn clear_port_first_seen() {
+        if let Some(store) = FIRST_SEEN_EEEF_PORT.get() {
+            if let Ok(mut guard) = store.lock() {
+                *guard = None;
+            }
+        }
+    }
 
     type Handle = *mut c_void;
     type Hkey = *mut c_void;
@@ -39,8 +87,6 @@ mod win_com {
     const GENERIC_READ: u32 = 0x8000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
     const OPEN_EXISTING: u32 = 3;
-    const PURGE_RXCLEAR: u32 = 0x0008;
-    const PURGE_TXCLEAR: u32 = 0x0004;
     const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002usize as Hkey;
     const KEY_READ: u32 = 0x20019;
     const ERROR_SUCCESS: i32 = 0;
@@ -89,7 +135,6 @@ mod win_com {
         fn GetCommState(handle: Handle, dcb: *mut Dcb) -> i32;
         fn SetCommState(handle: Handle, dcb: *const Dcb) -> i32;
         fn SetCommTimeouts(handle: Handle, timeouts: *const CommTimeouts) -> i32;
-        fn PurgeComm(handle: Handle, flags: u32) -> i32;
         fn ReadFile(
             handle: Handle,
             buffer: *mut u8,
@@ -280,67 +325,99 @@ mod win_com {
 
     pub fn discover_eeef_com_ports() -> Vec<String> {
         let live_ports = active_serial_ports();
+        let baseline_store = BASELINE_COM_PORTS.get_or_init(|| Mutex::new(Vec::new()));
         if live_ports.is_empty() {
+            clear_port_first_seen();
             return Vec::new();
         }
         let mut found = Vec::new();
         let usb_path = to_wide("SYSTEM\\CurrentControlSet\\Enum\\USB");
         let mut usb_key: Hkey = std::ptr::null_mut();
         if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, usb_path.as_ptr(), 0, KEY_READ, &mut usb_key) }
-            != ERROR_SUCCESS
+            == ERROR_SUCCESS
         {
-            return found;
-        }
-        let mut devs = reg_subkeys(usb_key);
-        // Prefer exact VID_EEEF&PID_268A first
-        devs.sort_by_key(|d| !d.to_ascii_uppercase().starts_with("VID_EEEF&PID_268A"));
-        for dev in devs {
-            if !dev.to_ascii_uppercase().starts_with("VID_EEEF&") {
-                continue;
-            }
-            let dev_w = to_wide(&dev);
-            let mut dev_key: Hkey = std::ptr::null_mut();
-            if unsafe { RegOpenKeyExW(usb_key, dev_w.as_ptr(), 0, KEY_READ, &mut dev_key) }
-                != ERROR_SUCCESS
-            {
-                continue;
-            }
-            for inst in reg_subkeys(dev_key) {
-                let mut matched_port: Option<String> = None;
-                let param_path = to_wide(&format!("{inst}\\Device Parameters"));
-                let mut p_key: Hkey = std::ptr::null_mut();
-                if unsafe { RegOpenKeyExW(dev_key, param_path.as_ptr(), 0, KEY_READ, &mut p_key) }
-                    == ERROR_SUCCESS
-                {
-                    if let Some(pname) = query_reg_string(p_key, "PortName") {
-                        let up = pname.trim().to_ascii_uppercase();
-                        if is_valid_com_port_name(&up) {
-                            matched_port = Some(up);
-                        }
-                    }
-                    unsafe { RegCloseKey(p_key) };
+            let mut devs = reg_subkeys(usb_key);
+            // Prefer exact VID_EEEF&PID_268A first
+            devs.sort_by_key(|d| !d.to_ascii_uppercase().starts_with("VID_EEEF&PID_268A"));
+            for dev in devs {
+                if !dev.to_ascii_uppercase().starts_with("VID_EEEF&") {
+                    continue;
                 }
-                if matched_port.is_none() {
-                    let inst_w = to_wide(&inst);
-                    let mut i_key: Hkey = std::ptr::null_mut();
-                    if unsafe { RegOpenKeyExW(dev_key, inst_w.as_ptr(), 0, KEY_READ, &mut i_key) }
+                let dev_w = to_wide(&dev);
+                let mut dev_key: Hkey = std::ptr::null_mut();
+                if unsafe { RegOpenKeyExW(usb_key, dev_w.as_ptr(), 0, KEY_READ, &mut dev_key) }
+                    != ERROR_SUCCESS
+                {
+                    continue;
+                }
+                for inst in reg_subkeys(dev_key) {
+                    let mut matched_port: Option<String> = None;
+                    let param_path = to_wide(&format!("{inst}\\Device Parameters"));
+                    let mut p_key: Hkey = std::ptr::null_mut();
+                    if unsafe { RegOpenKeyExW(dev_key, param_path.as_ptr(), 0, KEY_READ, &mut p_key) }
                         == ERROR_SUCCESS
                     {
-                        if let Some(friendly) = query_reg_string(i_key, "FriendlyName") {
-                            matched_port = extract_com_port_from_text(&friendly);
+                        if let Some(pname) = query_reg_string(p_key, "PortName") {
+                            let up = pname.trim().to_ascii_uppercase();
+                            if is_valid_com_port_name(&up) {
+                                matched_port = Some(up);
+                            }
                         }
-                        unsafe { RegCloseKey(i_key) };
+                        unsafe { RegCloseKey(p_key) };
+                    }
+                    if matched_port.is_none() {
+                        let inst_w = to_wide(&inst);
+                        let mut i_key: Hkey = std::ptr::null_mut();
+                        if unsafe { RegOpenKeyExW(dev_key, inst_w.as_ptr(), 0, KEY_READ, &mut i_key) }
+                            == ERROR_SUCCESS
+                        {
+                            if let Some(friendly) = query_reg_string(i_key, "FriendlyName") {
+                                matched_port = extract_com_port_from_text(&friendly);
+                            }
+                            unsafe { RegCloseKey(i_key) };
+                        }
+                    }
+                    if let Some(pname) = matched_port {
+                        if live_ports.contains(&pname) && !found.contains(&pname) {
+                            found.push(pname);
+                        }
                     }
                 }
-                if let Some(pname) = matched_port {
-                    if live_ports.contains(&pname) && !found.contains(&pname) {
-                        found.push(pname);
-                    }
-                }
+                unsafe { RegCloseKey(dev_key) };
             }
-            unsafe { RegCloseKey(dev_key) };
+            unsafe { RegCloseKey(usb_key) };
         }
-        unsafe { RegCloseKey(usb_key) };
+
+        // Fallback matching ScreenWorkbench.cs: if VID_EEEF&PID_268A is present in live PnP
+        // and a brand-new COMx arrived compared to baseline non-EEEF ports, adopt that new COMx.
+        if found.is_empty() {
+            let has_eeef_pnp = crate::usb_pnp::enumerate_pnp_instance_ids()
+                .iter()
+                .any(|id| {
+                    let up = id.to_ascii_uppercase();
+                    up.contains("VID_EEEF") && up.contains("PID_268A")
+                });
+            if has_eeef_pnp {
+                if let Ok(baseline) = baseline_store.lock() {
+                    if !baseline.is_empty() {
+                        for p in &live_ports {
+                            if !baseline.contains(p) && !found.contains(p) {
+                                found.push(p.clone());
+                            }
+                        }
+                    } else if live_ports.len() == 1 {
+                        found.push(live_ports[0].clone());
+                    }
+                }
+            } else if let Ok(mut baseline) = baseline_store.lock() {
+                *baseline = live_ports.clone();
+                clear_port_first_seen();
+            }
+        }
+
+        if let Some(first) = found.first() {
+            record_port_first_seen(first);
+        }
         found
     }
 
@@ -384,7 +461,6 @@ mod win_com {
             };
             unsafe {
                 SetCommTimeouts(sp.handle, &timeouts);
-                PurgeComm(sp.handle, PURGE_RXCLEAR | PURGE_TXCLEAR);
             }
             Ok(sp)
         }
@@ -491,8 +567,10 @@ mod win_com {
     }
 
     fn open_and_negotiate(port_name: &str) -> Result<(SerialPort, u32), String> {
+        wait_for_post_plug_settle(port_name);
         let mut last_err = String::from("Screen handshake timed out");
-        // Matches ScreenSerialTransport.cs: alternates 115200 / 1382400 and enables DTR on attempt 3..4
+        // Matches ScreenSerialTransport.cs: alternates 115200 / 1382400 and enables DTR on attempt 3..4,
+        // with 5s handshake timeout and zero mid-negotiation PurgeComm calls.
         for attempt in 1..=4 {
             let already_fast = attempt % 2 == 0;
             let dtr = attempt > 2;
@@ -507,7 +585,7 @@ mod win_com {
             let nonce = screen_nonce_now();
             if already_fast {
                 let fast = build_screen_handshake(0x30, nonce, 0x7F, SCREEN_X20_PRO_MAGIC);
-                match port.exchange(&fast, Duration::from_secs(3)) {
+                match port.exchange(&fast, Duration::from_secs(5)) {
                     Ok(reply) => {
                         if let Some(chip) = identify_screen_chip(&fast, &reply) {
                             return Ok((port, chip));
@@ -518,7 +596,7 @@ mod win_com {
                 }
             } else {
                 let first = build_screen_handshake(0x30, nonce, 9, SCREEN_X20_PRO_MAGIC);
-                match port.exchange(&first, Duration::from_secs(3)) {
+                match port.exchange(&first, Duration::from_secs(5)) {
                     Ok(reply) => {
                         if let Some(chip) = identify_screen_chip(&first, &reply) {
                             if let Err(e) = port.set_baud(1_382_400) {
@@ -526,10 +604,9 @@ mod win_com {
                                 continue;
                             }
                             std::thread::sleep(Duration::from_millis(20));
-                            unsafe { PurgeComm(port.handle, PURGE_RXCLEAR | PURGE_TXCLEAR) };
                             port.pending.clear();
                             let second = build_screen_handshake(0x30, screen_nonce_now(), 0x7F, chip);
-                            match port.exchange(&second, Duration::from_secs(3)) {
+                            match port.exchange(&second, Duration::from_secs(5)) {
                                 Ok(r2) if validate_screen_handshake(&second, &r2, chip) => {
                                     return Ok((port, chip));
                                 }
@@ -671,27 +748,15 @@ mod win_com {
     }
 }
 
-pub fn probe_screen_com_ports_live() -> ScreenComProbeResult {
-    #[cfg(target_os = "windows")]
-    {
-        let ports = win_com::discover_eeef_com_ports();
-        let ready = !ports.is_empty();
-        let hint = if ready {
-            format!(
-                "X20 Pro White Flash Mode ready on {} (VID_EEEF&PID_268A).",
-                ports.join(", ")
-            )
-        } else {
-            "Power off X20 Pro, hold M, and plug USB until white light turns on (VID_EEEF&PID_268A).".into()
-        };
-        ScreenComProbeResult {
-            detected_ports: ports,
-            white_flash_ready: ready,
-            hint,
-        }
-    }
-    #[cfg(target_os = "linux")]
-    {
+#[cfg(target_os = "linux")]
+mod linux_com {
+    use super::*;
+    use std::fs::{File, OpenOptions};
+    use std::io::{Read, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::time::{Duration, Instant};
+
+    pub fn discover_eeef_tty_ports() -> Vec<String> {
         let mut ports = Vec::new();
         if let Ok(entries) = std::fs::read_dir("/sys/class/tty") {
             for entry in entries.flatten() {
@@ -718,6 +783,333 @@ pub fn probe_screen_com_ports_live() -> ScreenComProbeResult {
             }
         }
         ports.sort();
+        ports
+    }
+
+    struct LinuxSerialPort {
+        path: String,
+        file: File,
+        pending: Vec<u8>,
+    }
+
+    impl LinuxSerialPort {
+        fn configure_tty(path: &str, baud: u32) -> Result<(), String> {
+            let baud_s = baud.to_string();
+            let status = std::process::Command::new("stty")
+                .args([
+                    "-F",
+                    path,
+                    &baud_s,
+                    "cs8",
+                    "-cstopb",
+                    "-parenb",
+                    "raw",
+                    "-echo",
+                    "-echoe",
+                    "-echok",
+                    "-echoctl",
+                    "-echoke",
+                    "-ixon",
+                    "-ixoff",
+                    "-crtscts",
+                    "min",
+                    "0",
+                    "time",
+                    "1",
+                ])
+                .status()
+                .map_err(|e| format!("Failed to invoke stty for {path}: {e}"))?;
+            if !status.success() {
+                return Err(format!("stty configuration failed for {path} at {baud} baud"));
+            }
+            Ok(())
+        }
+
+        fn open(path: &str, baud: u32) -> Result<Self, String> {
+            // O_NONBLOCK | O_NOCTTY
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(0o4000 | 0o400)
+                .open(path)
+                .map_err(|e| {
+                    format!("Could not open {path}: {e}. Install Voltgeist udev rules or add user to dialout.")
+                })?;
+            Self::configure_tty(path, baud)?;
+            let mut sp = Self {
+                path: path.to_string(),
+                file,
+                pending: Vec::with_capacity(256),
+            };
+            sp.drain();
+            Ok(sp)
+        }
+
+        fn set_baud(&mut self, baud: u32) -> Result<(), String> {
+            Self::configure_tty(&self.path, baud)?;
+            self.drain();
+            Ok(())
+        }
+
+        fn drain(&mut self) {
+            let mut trash = [0u8; 256];
+            for _ in 0..8 {
+                match self.file.read(&mut trash) {
+                    Ok(n) if n > 0 => {}
+                    _ => break,
+                }
+            }
+            self.pending.clear();
+        }
+
+        fn exchange(&mut self, request: &[u8], timeout: Duration) -> Result<[u8; 63], String> {
+            self.file
+                .write_all(request)
+                .map_err(|e| format!("Linux serial write failed: {e}"))?;
+            let _ = self.file.flush();
+            let expected_head = if request[0] == 0x4B {
+                0x4B
+            } else {
+                request[0].wrapping_add(0x10)
+            };
+            let deadline = Instant::now() + timeout;
+            let mut progress_count = 0usize;
+            let mut buf = [0u8; 512];
+
+            loop {
+                while self.pending.len() < 63 {
+                    if Instant::now() >= deadline {
+                        return Err("Screen device reply timed out".into());
+                    }
+                    match self.file.read(&mut buf) {
+                        Ok(n) if n > 0 => self.pending.extend_from_slice(&buf[..n]),
+                        Ok(_) => std::thread::sleep(Duration::from_millis(4)),
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(4));
+                        }
+                        Err(e) => return Err(format!("Linux serial read failed: {e}")),
+                    }
+                }
+                let mut reply = [0u8; 63];
+                reply.copy_from_slice(&self.pending[..63]);
+                self.pending.drain(..63);
+                if reply[0] != expected_head {
+                    return Err(format!(
+                        "Unexpected screen reply byte 0x{:02X} (expected 0x{:02X})",
+                        reply[0], expected_head
+                    ));
+                }
+                if request[0] == 0x6E && reply[1] == 0x30 {
+                    progress_count += 1;
+                    if progress_count > 1024 {
+                        return Err("Too many CRC progress replies from screen chip".into());
+                    }
+                    continue;
+                }
+                return Ok(reply);
+            }
+        }
+    }
+
+    fn open_and_negotiate(port_path: &str) -> Result<(LinuxSerialPort, u32), String> {
+        let mut last_err = String::from("Screen handshake timed out");
+        for attempt in 1..=2 {
+            let fast_first = attempt == 2;
+            let init_baud = if fast_first { 1_382_400 } else { 115_200 };
+            let mut port = match LinuxSerialPort::open(port_path, init_baud) {
+                Ok(p) => p,
+                Err(e) => {
+                    last_err = e;
+                    continue;
+                }
+            };
+            let nonce = screen_nonce_now();
+            if fast_first {
+                let fast = build_screen_handshake(0x30, nonce, 0x7F, SCREEN_X20_PRO_MAGIC);
+                match port.exchange(&fast, Duration::from_secs(3)) {
+                    Ok(reply) => {
+                        if let Some(chip) = identify_screen_chip(&fast, &reply) {
+                            return Ok((port, chip));
+                        }
+                        last_err = "Unknown screen chip handshake signature".into();
+                    }
+                    Err(e) => last_err = e,
+                }
+            } else {
+                let first = build_screen_handshake(0x30, nonce, 9, SCREEN_X20_PRO_MAGIC);
+                match port.exchange(&first, Duration::from_secs(3)) {
+                    Ok(reply) => {
+                        if let Some(chip) = identify_screen_chip(&first, &reply) {
+                            if let Err(e) = port.set_baud(1_382_400) {
+                                last_err = e;
+                                continue;
+                            }
+                            std::thread::sleep(Duration::from_millis(20));
+                            let second = build_screen_handshake(0x30, screen_nonce_now(), 0x7F, chip);
+                            match port.exchange(&second, Duration::from_secs(3)) {
+                                Ok(r2) if validate_screen_handshake(&second, &r2, chip) => {
+                                    return Ok((port, chip));
+                                }
+                                Ok(_) => last_err = "Fast-baud screen handshake validation failed".into(),
+                                Err(e) => last_err = e,
+                            }
+                        } else {
+                            last_err = "Unknown screen chip handshake signature".into();
+                        }
+                    }
+                    Err(e) => last_err = e,
+                }
+            }
+        }
+        Err(last_err)
+    }
+
+    fn transfer_encoded_asset(
+        asset: &[u8],
+        metadata: &[u8],
+        port_override: Option<&str>,
+        summary_label: &str,
+    ) -> Result<ScreenUploadReport, String> {
+        let port_path = if let Some(p) = port_override.map(str::trim).filter(|s| !s.is_empty()) {
+            if !is_valid_com_port_name(p) {
+                return Err(format!("Invalid serial device path '{p}'"));
+            }
+            p.to_string()
+        } else {
+            discover_eeef_tty_ports().into_iter().next().ok_or_else(|| {
+                "No X20 Pro White Flash Mode serial port found (/dev/ttyACM*, VID_EEEF&PID_268A). Power off controller, hold M, plug USB until white light turns on, and ensure udev rules are installed.".to_string()
+            })?
+        };
+
+        let (mut port, chip_magic) = open_and_negotiate(&port_path)?;
+        let mut last_flash_id = 0u32;
+        let mut total_sent = 0usize;
+
+        for (address, data) in [
+            (SCREEN_ASSET_ADDRESS, asset),
+            (SCREEN_METADATA_ADDRESS, metadata),
+        ] {
+            for cmd in [0x30u8, 0x32u8] {
+                let req = build_screen_handshake(cmd, screen_nonce_now(), 0x7F, chip_magic);
+                let rep = port.exchange(&req, Duration::from_secs(5))?;
+                if !validate_screen_handshake(&req, &rep, chip_magic) {
+                    return Err(format!("Screen handshake 0x{cmd:02X} validation failed"));
+                }
+            }
+
+            let flash_rep = port.exchange(&build_screen_flash_query(), Duration::from_secs(5))?;
+            if flash_rep[0] != 0x7D {
+                return Err("Invalid NOR flash identity reply".into());
+            }
+            let flash_id = u32::from_le_bytes([flash_rep[1], flash_rep[2], flash_rep[3], flash_rep[4]]);
+            if !is_supported_screen_flash(flash_id) {
+                return Err(format!("Unsupported NOR flash chip 0x{flash_id:06X}"));
+            }
+            last_flash_id = flash_id;
+
+            let mut offset = 0usize;
+            while offset < data.len() {
+                let n = (data.len() - offset).min(2048);
+                let mode = if (offset % 4096) == 0 { 0 } else { 1 };
+                let pkt = build_screen_data_packet(
+                    address + offset as u32,
+                    &data[offset..offset + n],
+                    mode,
+                )?;
+                let ack = port.exchange(&pkt, Duration::from_secs(5))?;
+                if ack[0] != 0x7C || ack[1] > 1 {
+                    return Err(format!(
+                        "Screen chunk rejected at 0x{:06X} (status=0x{:02X})",
+                        address + offset as u32,
+                        ack[1]
+                    ));
+                }
+                offset += n;
+                total_sent += n;
+            }
+
+            let crc_req = build_screen_crc_query(address, data);
+            let crc_timeout = Duration::from_secs(
+                (((data.len() as f64) / 1_000_000.0).ceil() as u64 * 25).max(8),
+            );
+            let crc_rep = port.exchange(&crc_req, crc_timeout)?;
+            let observed = u32::from_le_bytes([crc_rep[2], crc_rep[3], crc_rep[4], crc_rep[5]]);
+            let expected = screen_crc32(data);
+            if crc_rep[0] != 0x7E || (crc_rep[1] != 0x31 && crc_rep[1] != 0x32) || observed != expected {
+                return Err(format!(
+                    "Screen read-back CRC mismatch at 0x{address:06X} (expected 0x{expected:08X}, got 0x{observed:08X})"
+                ));
+            }
+        }
+
+        Ok(ScreenUploadReport {
+            ok: true,
+            port_name: port_path.clone(),
+            chip_magic: format!("0x{chip_magic:08X}"),
+            flash_id: format!("0x{last_flash_id:06X}"),
+            bytes_uploaded: total_sent,
+            crc_verified: true,
+            message: format!(
+                "Uploaded and CRC-verified {summary_label} ({total_sent} bytes) to X20 Pro on {port_path} (chip 0x{chip_magic:08X}, flash 0x{last_flash_id:06X}). Unplug USB to reboot screen."
+            ),
+        })
+    }
+
+    pub fn upload_still_rgba(
+        rgba: &[u8],
+        port_override: Option<&str>,
+    ) -> Result<ScreenUploadReport, String> {
+        let asset = encode_still_screen_asset(rgba, SCREEN_WIDTH as usize, SCREEN_HEIGHT as usize)?;
+        let metadata = encode_screen_metadata(&asset, false, 100)?;
+        transfer_encoded_asset(&asset, &metadata, port_override, "still frame")
+    }
+
+    pub fn upload_animation_rgba(
+        frames: &[Vec<u8>],
+        delay_ms: u32,
+        port_override: Option<&str>,
+    ) -> Result<ScreenUploadReport, String> {
+        if frames.len() == 1 {
+            return upload_still_rgba(&frames[0], port_override);
+        }
+        let (asset, used, eff_delay) = encode_animation_screen_asset_fitting(
+            frames,
+            delay_ms,
+            SCREEN_WIDTH as usize,
+            SCREEN_HEIGHT as usize,
+        )?;
+        let metadata = encode_screen_metadata(&asset, true, eff_delay)?;
+        transfer_encoded_asset(
+            &asset,
+            &metadata,
+            port_override,
+            &format!("{used}-frame animation @ {eff_delay}ms"),
+        )
+    }
+}
+
+pub fn probe_screen_com_ports_live() -> ScreenComProbeResult {
+    #[cfg(target_os = "windows")]
+    {
+        let ports = win_com::discover_eeef_com_ports();
+        let ready = !ports.is_empty();
+        let hint = if ready {
+            format!(
+                "X20 Pro White Flash Mode ready on {} (VID_EEEF&PID_268A).",
+                ports.join(", ")
+            )
+        } else {
+            "Power off X20 Pro, hold M, and plug USB until white light turns on (VID_EEEF&PID_268A).".into()
+        };
+        ScreenComProbeResult {
+            detected_ports: ports,
+            white_flash_ready: ready,
+            hint,
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let ports = linux_com::discover_eeef_tty_ports();
         let ready = !ports.is_empty();
         let hint = if ready {
             format!(
@@ -751,10 +1143,14 @@ pub fn upload_still_to_x20_pro_screen(
     {
         win_com::upload_still_rgba(rgba, port_override)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_com::upload_still_rgba(rgba, port_override)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (rgba, port_override);
-        Err("Screen COM upload is only supported on Windows.".into())
+        Err("Screen serial upload requires Windows or Linux.".into())
     }
 }
 
@@ -767,9 +1163,13 @@ pub fn upload_animation_to_x20_pro_screen(
     {
         win_com::upload_animation_rgba(frames, delay_ms, port_override)
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux_com::upload_animation_rgba(frames, delay_ms, port_override)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         let _ = (frames, delay_ms, port_override);
-        Err("Screen COM upload is only supported on Windows.".into())
+        Err("Screen serial upload requires Windows or Linux.".into())
     }
 }

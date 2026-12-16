@@ -1,18 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Voltgeist",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "identifier": "com.x20ctl.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build && node tools/external-live.mjs",
     "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "Voltgeist",
         "width": 1220,
         "height": 700,
@@ -22,7 +23,7 @@
         "maximized": true,
         "decorations": false,
         "skipTaskbar": false,
-        "backgroundColor": "#000000"
+        "backgroundColor": "#101722"
       },
       {
         "label": "overlay",
@@ -48,7 +49,12 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["msi", "nsis", "deb", "appimage"],
+    "targets": [
+      "msi",
+      "nsis",
+      "deb",
+      "appimage"
+    ],
     "publisher": "Voltgeist Contributors",
     "category": "Utility",
     "shortDescription": "Cross-platform controller studio for EasySMX, GameSir, and Xbox controllers",
@@ -61,7 +67,8 @@
     ],
     "windows": {
       "wix": {
-        "upgradeCode": "E262D1D7-2030-50DB-BFBF-0C73F70C4CEF"
+        "upgradeCode": "E262D1D7-2030-50DB-BFBF-0C73F70C4CEF",
+        "version": "0.29.0"
       },
       "nsis": {
         "installMode": "currentUser",
@@ -71,7 +78,14 @@
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libayatana-appindicator3-1",
+          "libgtk-3-0",
+          "curl",
+          "ca-certificates",
+          "xdg-utils"
+        ]
       },
       "appimage": {
         "bundleMediaFramework": false

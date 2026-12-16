@@ -219,7 +219,7 @@ const WORLD_GLSL_BODIES: readonly string[] = [
   `
 vec3 evalWorld(vec2 uv, vec2 par, float t, vec3 acc, vec3 sec) {
   vec2 p = uv * 1.28 + par * 0.08;
-  vec3 st = vec3(p + vec2(sin(t * 0.037 + uSeed), cos(t * 0.029 - uSeed)) * 0.45, t * 0.065 + uSeed * 0.13);
+  vec3 st = vec3(p + vec2(sin(t * 0.038 + uSeed), cos(t * 0.029 - uSeed)) * 0.45, t * 0.065 + uSeed * 0.13);
 
   vec2 q = vec2(
     fbm3Fast(st),

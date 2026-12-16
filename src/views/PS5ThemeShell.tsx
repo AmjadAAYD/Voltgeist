@@ -1,4 +1,10 @@
-import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import {uiText} from "../uiText";
+
+import {getGameSirModelSpec} from "../lib/gamesirModels";
+import {ProfilePicture} from "../components/ProfilePicture";
+import {useGameRail} from "./ps5/useGameRail";
+import {bindGame,gameBank} from "../hooks/useGameProfiles";
+import { memo, useLayoutEffect, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   backend,
@@ -7,20 +13,20 @@ import {
   buildStudioApplyPayload,
   isGameSirModel,
   type CommunityItem,
-  type DailyGamePick,
+  
   type DiscordRpcStatus,
   type DiscoveryPreset,
   type ForegroundGameMatch,
   type GameEntry,
   type GuideDaemonConfig,
   type IdentityVaultProfile,
-  type NewsDispatchItem,
   type NewsroomFeedResponse,
   type PlayerSlot,
   type UpdateCheckResult,
 } from "../bridge";
 import { playCue } from "../audio";
 import { tr, type AppLang } from "../i18n";
+import { linux } from "../lib/platform";
 import { type StudioTabId } from "./StudioShell";
 import {
   GameCoverArt,
@@ -28,11 +34,15 @@ import {
   isImagePredecoded,
 } from "../lib/gameCovers";
 import { GameWallpaperModal } from "../components/GameWallpaperModal";
-import { KeyBadge } from "./ControllerZone";
+function KeyBadge({glyph,label,onClick}:{glyph:string;label:string;color:string;onClick:()=>void}){
+  return <button type="button" className="vg-shortcut" title={label} onClick={onClick}>
+    {glyph.split(" / ").map(k=><kbd key={k} className={k.length===1?"vg-pad-key":"vg-wide-key"}>{k}</kbd>)}
+    <span>{label}</span>
+  </button>
+}
 import { PS5Backdrop } from "../components/PS5Backdrop";
 import { formatSlotPillShort, formatSlotTransport } from "../components/HardwareRender";
 import { UpdateBanner } from "../components/UpdateBanner";
-import { InAppVideoPlayerModal } from "../components/InAppVideoPlayerModal";
 import { UnsavedChangesModal } from "../components/UnsavedChangesModal";
 import { CommunityPage } from "./studio/SetupsCommunityMousePages";
 import { useEscapeLayer } from "../lib/escapeStack";
@@ -61,6 +71,7 @@ import { PS5ControlCenter } from "./ps5/PS5ControlCenter";
 import { PS5BottomControllerDock } from "./ps5/PS5BottomControllerDock";
 import { HorizonSupportWidget } from "./ps5/HorizonSupportWidget";
 
+import {useTabPosition} from "../lib/taskbar";
 export type PS5Section = "games" | "controllers" | "studio" | "community";
 
 export const HIDDEN_GAMES_STORAGE_KEY = "voltgeist_hidden_games_v1";
@@ -91,6 +102,7 @@ interface PS5ThemeShellProps {
   section: PS5Section;
   onSelectSection: (section: PS5Section) => void;
   slots: PlayerSlot[];
+  dashboardSelected:boolean;
   activeSlot: PlayerSlot | null;
   studioTab: StudioTabId;
   onSelectStudioTab: (tab: StudioTabId) => void;
@@ -107,7 +119,6 @@ interface PS5ThemeShellProps {
   onToggleMuted: () => void;
   games: GameEntry[];
   currentlyPlaying?: ForegroundGameMatch | null;
-  dailyPick: DailyGamePick | null;
   presets: DiscoveryPreset[];
   studioConfig: StudioConfigState;
   onUpdateConfig: (updater: (prev: StudioConfigState) => StudioConfigState) => void;
@@ -122,7 +133,6 @@ interface PS5ThemeShellProps {
   onRescanGames: () => void;
   onAddGameExe: (exePath: string, title?: string) => Promise<void>;
   onAddGameFolder: (folderPath: string) => Promise<void>;
-  onRollDaily: () => void;
   onFuzzyAddGame: (query: string) => Promise<void>;
   onSelectTheme: (theme: "v027" | "ps5") => void;
   autoUpdate: boolean;
@@ -157,11 +167,31 @@ interface PS5ThemeShellProps {
   onPreviewTrayPopover?: () => void;
 }
 
+function GameLine({text}:{text:string}) {
+  const ref=useRef<HTMLSpanElement>(null)
+  useEffect(()=>{
+    const frame=ref.current!
+    const line=frame.firstElementChild as HTMLElement
+    const measure=()=>{
+      const overflow=line.offsetWidth-frame.clientWidth
+      const direction=getComputedStyle(frame).direction==="rtl"?1:-1
+      line.style.setProperty("--travel",direction*overflow+"px")
+      line.style.setProperty("--duration",Math.max(4,overflow/29+2)+"s")
+      line.classList.toggle("movingGameText",overflow>1 && frame.clientWidth>0)
+    }
+    const observer=new ResizeObserver(measure)
+    observer.observe(frame)
+    observer.observe(line)
+    return ()=>observer.disconnect()
+  },[text])
+  return <span className="gameLine" ref={ref} title={text}><span key={text} dir="auto">{text}</span></span>
+}
+
 export function PS5ThemeShell({
   section,
   onSelectSection,
   slots,
-  activeSlot,
+  dashboardSelected,activeSlot,
   studioTab: _studioTab,
   onSelectStudioTab,
   clock,
@@ -172,7 +202,6 @@ export function PS5ThemeShell({
   onToggleMuted,
   games,
   currentlyPlaying = null,
-  dailyPick,
   presets,
   studioConfig,
   onUpdateConfig,
@@ -232,19 +261,43 @@ export function PS5ThemeShell({
   const [ps5StudioCat, setPs5StudioCat] = useState<PS5StudioCategory>(() =>
     mapStudioTabToPs5Cat(_studioTab)
   );
+  const [shareTitle,setShareTitle]=useState("");
+  useEffect(()=>{if(section!=="community")setShareTitle("")},[section]);
   const [toolsOverlayOpen, setToolsOverlayOpen] = useState(false);
   const [controlCenterOpen, setControlCenterOpen] = useState(false);
   const [controlCenterRequestedDock, setControlCenterRequestedDock] = useState<"deck" | "docks" | "agent" | "feel" | "language" | "settings" | null>(null);
   const [agentInitialPrompt, setAgentInitialPrompt] = useState<string | null>(null);
+  const gameSirBrightness=()=>{
+    const model=activeSlot?.model_id;
+    if(!model||!isGameSirModel(model))return studioConfig.rgb.brightness;
+    const style=getGameSirModelSpec(model)?.lightingStyle;
+    const ws=loadGameSirWorkspace(model);
+    if(style==="home_ring_8k")return ws.homeRing.brightness;
+    const light=ws.lightProfile;
+    return light.animations[light.active_animation]?.brightness??studioConfig.rgb.brightness;
+  };
+  function setDockBrightness(value:number){
+    const model=activeSlot?.model_id;
+    if(!model||activeSlot?.eco_mode)return;
+    if(isGameSirModel(model)){
+      const style=getGameSirModelSpec(model)?.lightingStyle;
+      const ws=loadGameSirWorkspace(model);
+      if(style==="home_ring_8k")ws.homeRing.brightness=value;
+      else if(style==="cyclone_4zone"&&ws.lightProfile.animations[ws.lightProfile.active_animation])
+        ws.lightProfile.animations[ws.lightProfile.active_animation].brightness=value;
+      else return;
+      if(!saveGameSirWorkspace(model,ws)){setActionToast("Could not save lighting. Check storage.");return}
+      window.dispatchEvent(new Event("x20-gamesir-workspace-updated"))
+    }
+    onUpdateConfig(prev=>({...prev,rgb:{...prev.rgb,brightness:value}}));
+  }
   const [controllerPopoverOpen, setControllerPopoverOpen] = useState(false);
   const [communityIdentity, setCommunityIdentity] = useState<IdentityVaultProfile | null>(
     () => initialIdentity
   );
   const [communitySpotlight, setCommunitySpotlight] = useState<CommunityItem | null>(null);
   const [topCommunityItems, setTopCommunityItems] = useState<CommunityItem[]>([]);
-  const [newsItems, setNewsItems] = useState<NewsDispatchItem[]>([]);
   const [newsroomFeed, setNewsroomFeed] = useState<NewsroomFeedResponse | null>(null);
-  const [activeVideoNews, setActiveVideoNews] = useState<NewsDispatchItem | null>(null);
   const [resolvedHeroSrc, setResolvedHeroSrc] = useState<string | null>(null);
   const [surpriseNote, setSurpriseNote] = useState<string | null>(null);
   const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
@@ -266,6 +319,7 @@ export function PS5ThemeShell({
   const focusMode = useFocusModeState();
 
   const STUDIO_CAT_LABELS: Record<PS5StudioCategory, string> = {
+    onboard:"Onboard",depth:"Resolution",banks:"Banks",inputs:"X01 inputs",
     profiles: "Overview",
     game_profiles: "Game Profiles",
     buttons: "Buttons",
@@ -357,7 +411,7 @@ export function PS5ThemeShell({
         try {
           const feed = await backend.fetchNewsroomFeed();
           if (feed?.success) {
-            const sig = JSON.stringify({ posts: feed.posts, notes: feed.notes });
+            const sig = JSON.stringify(feed);
             if (sig !== lastNewsFeedSigRef.current) {
               lastNewsFeedSigRef.current = sig;
               setNewsroomFeed(feed);
@@ -370,7 +424,7 @@ export function PS5ThemeShell({
           const res = await backend.communityListItems(null, "local-device");
           if (res.identity?.handle) {
             setCommunityIdentity((prev) =>
-              prev && prev.handle === res.identity!.handle && prev.uid === res.identity!.uid
+              prev && JSON.stringify(prev) === JSON.stringify(res.identity)
                 ? prev
                 : res.identity!
             );
@@ -379,12 +433,12 @@ export function PS5ThemeShell({
           const sorted = [...(res.items ?? [])].sort(
             (a, b) => b.votes - a.votes || b.installs - a.installs
           );
-          const top3 = sorted.slice(0, 3);
-          const commSig = top3.map((it) => `${it.id}:${it.votes}:${it.installs}:${it.title}`).join("|");
+          const highlights = [...sorted.slice(0,3),...sorted.filter(it=>it.asset_url).slice(0,40)];
+          const commSig=JSON.stringify(highlights.map(({id,author,votes,installs,title,description,asset_url,target_model})=>[id,author,votes,installs,title,description,asset_url,target_model]));
           if (commSig !== lastCommunitySigRef.current) {
             lastCommunitySigRef.current = commSig;
-            setCommunitySpotlight(top3[0] ?? null);
-            setTopCommunityItems(top3);
+            setCommunitySpotlight(highlights[0] ?? null);
+            setTopCommunityItems(highlights);
           }
         } catch {
           // Ignore transient community spotlight errors
@@ -399,28 +453,10 @@ export function PS5ThemeShell({
   // Load local identity once + initial Newsroom feed after first paint settles
   useEffect(() => {
     let mounted = true;
-    void backend
-      .getLocalCommunityIdentity()
-      .then((localId) => {
-        if (mounted && localId?.handle) {
-          setCommunityIdentity((prev) =>
-            prev && prev.handle === localId.handle && prev.uid === localId.uid
-              ? prev
-              : localId
-          );
-          onIdentityChangeRef.current?.(localId);
-        }
-      })
-      .catch(() => {});
     const bootTimer = window.setTimeout(() => {
       if (!mounted) return;
+      if(offlineMode)return;
       void refreshNewsroom(true);
-      void backend
-        .fetchLatestNews()
-        .then((list) => {
-          if (mounted) setNewsItems(list);
-        })
-        .catch(() => {});
     }, 450);
     return () => {
       mounted = false;
@@ -457,7 +493,7 @@ export function PS5ThemeShell({
 
   useEscapeLayer(searchOpen, () => setSearchOpen(false));
   useEscapeLayer(commandOpen, () => setCommandOpen(false));
-  useEscapeLayer(wallpaperModalOpen, () => setWallpaperModalOpen(false));
+
   useEscapeLayer(gameContextMenu !== null, () => setGameContextMenu(null));
   useEscapeLayer(playWithProfileGame !== null, () => setPlayWithProfileGame(null));
   useEscapeLayer(removeConfirmGame !== null, () => setRemoveConfirmGame(null));
@@ -559,16 +595,10 @@ export function PS5ThemeShell({
   }
 
   const orderedGames = [...games]
-    .filter((g) => !hiddenGameIds.includes(g.id))
-    .sort((a, b) => {
-      if (dailyPick && a.id === dailyPick.game_id) return -1;
-      if (dailyPick && b.id === dailyPick.game_id) return 1;
-      return 0;
-    });
+    .filter((g) => !hiddenGameIds.includes(g.id));
 
   const featuredGame =
     (selectedGameId ? orderedGames.find((g) => g.id === selectedGameId) : null) ??
-    (dailyPick ? orderedGames.find((g) => g.id === dailyPick.game_id) : null) ??
     orderedGames[0] ??
     null;
 
@@ -577,6 +607,9 @@ export function PS5ThemeShell({
     activeSlot,
     studioConfig.pcMode.enabled
   ).map((tab) => tab.id);
+  const inStudio = section==="studio" && !!activeSlot;
+  useTabPosition(inStudio ? visibleStudioCats.indexOf(ps5StudioCat) :
+    section==="games"?0:section==="community"?2:1, inStudio ? visibleStudioCats.length : 3);
 
   useEffect(() => {
     if (!horizonNavEvent) return;
@@ -779,9 +812,12 @@ export function PS5ThemeShell({
   async function handleLaunchWithSavedSetup(game: GameEntry, setupId: string) {
     playCue("enter");
     setPlayWithProfileGame(null);
+    if(!activeSlot){setActionToast("Connect the matching controller first.");return}
+    try{
     if (activeSlot && isGameSirModel(activeSlot.model_id)) {
       const ws = loadGameSirWorkspace(activeSlot.model_id);
       const gsProf = ws.gameProfiles.find((p) => p.id === setupId);
+      if(!gsProf)throw Error("No matching game profile.");
       if (gsProf) {
         const nextWs = {
           ...ws,
@@ -798,32 +834,30 @@ export function PS5ThemeShell({
         if (gsProf.studioSnapshot) {
           onUpdateConfig(() => nextCfg);
         }
-        void backend
-          .gamesirApplyFullConfig(
-            buildGameSirFullApplyPayload(activeSlot.model_id, activeSlot.eco_mode, nextCfg, nextWs)
-          )
-          .catch(() => {});
+        if(activeSlot.connected){
+          const result=await backend.gamesirApplyFullConfig(buildGameSirFullApplyPayload(activeSlot.model_id,activeSlot.eco_mode,nextCfg,nextWs));
+          if(!result.hardware_written)throw Error(result.summary);
+        }
         setActionToast(`Loaded GameSir profile "${gsProf.gameName}" & launching ${game.title}...`);
       }
     } else {
       const found = studioConfig.setups.find((s) => s.id === setupId);
-      if (found) {
+      if (!found?.values || found.model!==activeSlot?.model_id) {setActionToast("No compatible tuning in this setup.");return;}
+      {
         const applied: StudioConfigState = {
-          ...studioConfig,
+          ...structuredClone(found.values),setups:studioConfig.setups,
           dirtyCount: 0,
         };
         onUpdateConfig(() => applied);
-        if (activeSlot) {
-          void backend
-            .applyStudioConfig(activeSlot.slot_index, buildStudioApplyPayload(applied))
-            .catch(() => {});
-          if (applied.pcMode.enabled) {
-            void backend.configurePcMode(buildPcModeConfigPayload(applied)).catch(() => {});
-          }
+        if(activeSlot.connected&&!activeSlot.model_id.startsWith("eightbitdo_")&&activeSlot.model_id!=="x01"){
+          const result=await backend.applyStudioConfig(activeSlot.slot_index,buildStudioApplyPayload(applied));
+          if(!result.write_unlocked||!result.packet_count)throw Error(result.summary);
         }
+        if(applied.pcMode.enabled)await backend.configurePcMode(buildPcModeConfigPayload(applied));
         setActionToast(`Loaded setup "${found.name}" & launching ${game.title}...`);
       }
     }
+    }catch(e){setActionToast("Setup could not be applied. "+String(e));return}
     await handlePlayGameById(game);
   }
 
@@ -887,14 +921,56 @@ export function PS5ThemeShell({
     }
   }
 
-  const pillTransportShort = formatSlotPillShort(activeSlot);
-  const pillLabel = activeSlot
-    ? `${pillTransportShort} · Player ${activeSlot.slot_index}`
-    : "Offline · Player 1";
+  const railRef=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const rail=railRef.current!
+    const header=rail.parentElement!
+    const position=()=>{
+      const box=rail.getBoundingClientRect()
+      if(box.width)rail.style.setProperty("--center",((window.innerWidth/2-box.left)*rail.offsetWidth/box.width)+"px")
+    }
+    const observer=new ResizeObserver(position)
+    for(const child of Array.from(header.children))observer.observe(child)
+    window.addEventListener("resize",position)
+    position()
+    return ()=>{observer.disconnect();window.removeEventListener("resize",position)}
+  },[])
+
+  const gameTitle=currentlyPlaying?.matched_game_title
+  const caption=currentlyPlaying?.window_title?.trim()??""
+  const suffix=gameTitle&&caption.toLowerCase().startsWith(gameTitle.toLowerCase())
+    ?caption.slice(gameTitle.length).replace(/^[\s:|–—-]+/,"").trim():""
+  const phase=/^(?:in (?:a )?match|match in progress|live match)$/i.test(suffix)?"In match"
+    :/^(?:in (?:the )?lobby|lobby)$/i.test(suffix)?"In lobby"
+    :/^(?:searching for (?:a )?match|matchmaking)$/i.test(suffix)?"Matchmaking":"In Game"
+  const [minutes,elapsed]=useState(0)
+  useEffect(()=>{
+    if(!gameTitle)return
+    const since=Date.now()
+    elapsed(0)
+    const timer=setInterval(()=>elapsed(Math.floor((Date.now()-since)/60000)),60000)
+    return ()=>clearInterval(timer)
+  },[gameTitle])
+  const [online,setOnline]=useState(()=>navigator.onLine)
+  useEffect(()=>{
+    const sync=()=>setOnline(navigator.onLine)
+    window.addEventListener("online",sync)
+    window.addEventListener("offline",sync)
+    sync()
+    return ()=>{
+      window.removeEventListener("online",sync)
+      window.removeEventListener("offline",sync)
+    }
+  },[])
+  const connectedPad=activeSlot?.connected?activeSlot:slots.find(slot=>slot?.connected)
+  const statusColor=!online?"#8591A2":connectedPad?"#34D399":"#FF535C"
+  const transport=connectedPad?formatSlotPillShort(connectedPad):online?"No controller":"Offline"
+  const pillLabel=[!online&&connectedPad?uiText("Offline"):null,uiText(transport),uiText("Player")+" "+(connectedPad?.slot_index??activeSlot?.slot_index??1)].filter(Boolean).join(" · ")
 
   return (
     <div className="ps5-stage" data-testid="ps5-theme-shell">
       <PS5Backdrop
+        scope={section==="games"||section==="studio"?section:undefined}
         mode={section === "games" ? "games" : section === "controllers" ? "controllers" : "studio"}
         featuredGame={featuredGame}
         games={orderedGames}
@@ -902,43 +978,22 @@ export function PS5ThemeShell({
         onHeroSrcResolved={setResolvedHeroSrc}
       />
 
-      {/* Dead-Center Top-of-Screen Auto-Update Notch (Dashboard & Shell) */}
-      {updateInfo?.available && (
-        <div
-          className="x20-no-drag"
-          style={{
-            position: "fixed",
-            top: 0,
-            left: "50%",
-            transform: "translateX(-50%)",
-            zIndex: 48,
-            pointerEvents: "auto",
-          }}
-        >
-          <UpdateBanner
-            release={updateInfo.available}
-            onClick={onOpenUpdateModal}
-            variant="ps5"
-          />
-        </div>
-      )}
-
       {/* Frameless Horizon Mode Top Bar */}
       <header
         data-tauri-drag-region
-        className="x20-drag-region wake-ui-part wake-ui-d1"
+        className="x20-drag-region wake-ui-part wake-ui-d1 vg-top"
         style={{
           position: "relative",
           zIndex: 10,
           height: 68,
           padding: "0 24px 0 44px",
           display: "grid",
-          gridTemplateColumns: "1fr auto 1fr",
+          gridTemplateColumns: "auto minmax(0,1fr) auto",
           alignItems: "center",
           flexShrink: 0,
         }}
       >
-        {/* Left Brand Mark + Nav Pill: Games | Studio | Community + Standalone Support Pill */}
+        {/* Main navigation */}
         <div
           className="x20-no-drag"
           style={{
@@ -953,41 +1008,14 @@ export function PS5ThemeShell({
             data-testid="horizon-brand-logo"
             onClick={() => onSelectSection("games")}
             title="Voltgeist Home"
-            style={{
-              width: 38,
-              height: 38,
-              padding: 0,
-              borderRadius: 11,
-              border: "1px solid rgba(255, 255, 255, 0.16)",
-              background: "rgba(18, 20, 26, 0.82)",
-              cursor: "pointer",
-              overflow: "hidden",
-              display: "grid",
-              placeItems: "center",
-              flexShrink: 0,
-              boxShadow: "0 4px 14px rgba(0, 0, 0, 0.4)",
-            }}
+            className="vg-home-mark"
           >
-            <img
-              src="/brand/voltgeist-icon.png"
-              alt="Voltgeist"
-              style={{ width: "100%", height: "100%", objectFit: "cover" }}
-            />
+            <img src="/brand/voltgeist-mark.png" width={36} height={36} alt="Voltgeist" />
           </button>
 
           <nav
+            className="vg-nav" aria-label="Main"
             data-testid="ps5-primary-nav-pill"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              padding: 4,
-              borderRadius: 999,
-              background: "rgba(12, 17, 29, 0.84)",
-              border: "1px solid rgba(255, 255, 255, 0.14)",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.36)",
-              width: "fit-content",
-            }}
           >
             {(
               [
@@ -1006,34 +1034,10 @@ export function PS5ThemeShell({
                     guardStudioSwitch(() => onSelectSection(item.id));
                   }}
                   data-testid={`ps5-nav-${item.id}`}
-                  style={{
-                    position: "relative",
-                    background: "transparent",
-                    border: "none",
-                    padding: "7px 16px",
-                    borderRadius: 999,
-                    cursor: "pointer",
-                    fontFamily: "var(--font-display)",
-                    fontSize: 14,
-                    fontWeight: active ? 700 : 500,
-                    color: active ? "#FFFFFF" : "rgba(255, 255, 255, 0.65)",
-                    transition: "color 140ms ease",
-                  }}
+                  aria-current={active?"page":undefined}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="console-top-nav-pill"
-                      transition={{ type: "spring", stiffness: 460, damping: 34 }}
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        borderRadius: 999,
-                        background: "rgba(255, 255, 255, 0.16)",
-                        border: "1px solid rgba(255, 255, 255, 0.22)",
-                        zIndex: 0,
-                      }}
-                    />
-                  )}
+                  {active && <motion.span className="vg-track" layoutId="console-top-nav-line"
+                    transition={{duration:0.24,ease:[.22,1,.36,1]}}/>}
                   <span style={{ position: "relative", zIndex: 1 }}>{item.label}</span>
                 </button>
               );
@@ -1041,106 +1045,104 @@ export function PS5ThemeShell({
           </nav>
 
           <HorizonSupportWidget />
-        </div>
 
-        {/* Top-Center: Live "Currently Playing" Pill + Update Alert */}
-        <div
-          className="x20-no-drag"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 10,
-            alignSelf: "center",
-            minWidth: 0,
-          }}
-        >
-          {currentlyPlaying?.matched_game_title && (
-            <motion.button
-              type="button"
-              data-testid="currently-playing-pill"
-              initial={{ opacity: 0, y: -6, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              onClick={() => {
-                playCue("nav");
-                const match = games.find(
-                  (g) =>
-                    g.title.toLowerCase() ===
-                    currentlyPlaying.matched_game_title!.toLowerCase()
-                );
-                if (match) {
-                  setSelectedGameId(match.id);
-                  if (section !== "games") {
-                    guardStudioSwitch(() => onSelectSection("games"));
+        </div>
+        <div ref={railRef} data-searching={commandOpen} className="x20-no-drag searchRail" data-playing={!!currentlyPlaying?.matched_game_title}>
+          <button
+            type="button"
+            data-testid="console-cmd-palette-btn"
+            onClick={() => {
+              playCue("nav");
+              setControllerPopoverOpen(false);
+              setControlCenterOpen(false);
+              setSearchOpen(false);
+              setCommandOpen((v) => !v);
+            }}
+            title="Search commands, settings, tabs, and games (Ctrl+K)"
+            className="vg-cmd-bar" aria-keyshortcuts="Control+k" aria-expanded={commandOpen}
+          >
+            <SearchGlyph />
+            <span className="vg-cmd-bar-placeholder">Search Voltgeist...</span>
+
+          </button>
+          {updateInfo?.available &&
+            <UpdateBanner release={updateInfo.available} variant="ps5" onClick={onOpenUpdateModal}/>}
+          <AnimatePresence>{
+            currentlyPlaying?.matched_game_title && (() => {
+            const matchedLibraryGame = games.find(
+              (g) =>
+                g.title.toLowerCase() ===
+                currentlyPlaying.matched_game_title!.toLowerCase()
+            );
+            return (
+              <motion.button
+                type="button"
+                data-testid="currently-playing-pill"
+                className="gameReveal"
+                key="active-game"
+                initial={{opacity:0,x:10}}
+                animate={{opacity:1,x:0,transition:{duration:.19,delay:.17}}}
+                exit={{opacity:0,x:10,transition:{duration:.12}}}
+                onClick={() => {
+                  playCue("nav");
+                  if (matchedLibraryGame) {
+                    setSelectedGameId(matchedLibraryGame.id);
+                    if (section !== "games") {
+                      guardStudioSwitch(() => onSelectSection("games"));
+                    }
+                  } else {
+                    openPs5StudioCategory("profiles");
                   }
-                } else {
-                  openPs5StudioCategory("profiles");
+                }}
+                title={
+                  currentlyPlaying.recommended_profile
+                    ? `Currently Playing ${currentlyPlaying.matched_game_title} · Setup: ${currentlyPlaying.recommended_profile}`
+                    : `Currently Playing ${currentlyPlaying.matched_game_title}`
                 }
-              }}
-              title={
-                currentlyPlaying.recommended_profile
-                  ? `Currently Playing ${currentlyPlaying.matched_game_title} · Recommended: ${currentlyPlaying.recommended_profile}`
-                  : `Currently Playing ${currentlyPlaying.matched_game_title}`
-              }
-              style={{
-                height: 36,
-                maxWidth: 340,
-                padding: "0 14px",
-                borderRadius: 999,
-                background:
-                  "linear-gradient(135deg, rgba(16, 185, 129, 0.20) 0%, rgba(12, 24, 42, 0.84) 100%)",
-                border: "1px solid rgba(52, 211, 153, 0.48)",
-                boxShadow:
-                  "0 6px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(167, 243, 208, 0.22)",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 8,
-                cursor: "pointer",
-                color: "#ECFDF5",
-                minWidth: 0,
-              }}
-            >
-              <span
-                style={{
-                  width: 7.5,
-                  height: 7.5,
-                  borderRadius: "50%",
-                  backgroundColor: "#34D399",
-                  boxShadow: "0 0 10px #34D399",
-                  flexShrink: 0,
-                }}
-              />
-              <span
-                style={{
-                  fontSize: 10,
-                  fontWeight: 800,
-                  letterSpacing: "0.09em",
-                  color: "#6EE7B7",
-                  textTransform: "uppercase",
-                  whiteSpace: "nowrap",
-                  flexShrink: 0,
-                }}
               >
-                Currently Playing
-              </span>
-              <span
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  color: "#FFFFFF",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                }}
-              >
-                {currentlyPlaying.matched_game_title}
-              </span>
-            </motion.button>
-          )}
+                {matchedLibraryGame?.cover_data_uri ? (
+                  <img
+                    src={matchedLibraryGame.cover_data_uri}
+                    alt=""
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 5,
+                      objectFit: "cover",
+                      flexShrink: 0,
+                      border: "1px solid rgba(255, 255, 255, 0.12)",
+                    }}
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: 5,
+                      background: "rgba(255, 255, 255, 0.08)",
+                      border: "1px solid rgba(255, 255, 255, 0.10)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                      <path d="M3.2 2.2L10 6L3.2 9.8V2.2Z" fill="rgba(248,250,252,0.88)" />
+                    </svg>
+                  </span>
+                )}
+                <span className="gameInfo">
+                  <strong><GameLine text={currentlyPlaying.matched_game_title}/></strong>
+                  <small><GameLine text={[uiText(phase),String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0"),currentlyPlaying.recommended_profile].filter(Boolean).join(" · ")}/></small>
+                </span>
+              </motion.button>
+            );
+          })()}</AnimatePresence>
         </div>
 
-        {/* Right Controls: Focus Mode, Command Palette, Control Center (Tools), Search, Controller Pill, Clock, Window Chrome */}
+        {/* Right Controls: Focus Mode, Control Center (Tools), Controllers, Settings, Controller Pill, Clock, Window Chrome */}
         <div
           className="x20-no-drag"
           style={{
@@ -1190,32 +1192,6 @@ export function PS5ThemeShell({
 
           <button
             type="button"
-            data-testid="console-cmd-palette-btn"
-            onClick={() => {
-              playCue("nav");
-              setCommandOpen((v) => !v);
-            }}
-            title="Quick Command Palette (Ctrl+K)"
-            style={{
-              height: 36,
-              padding: "0 12px",
-              borderRadius: 999,
-              background: "rgba(18, 28, 48, 0.68)",
-              border: "1px solid rgba(255,255,255,0.16)",
-              color: "rgba(255,255,255,0.82)",
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            <span>Ctrl+K</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => {
               playCue("nav");
               setControllerPopoverOpen(false);
@@ -1234,23 +1210,6 @@ export function PS5ThemeShell({
             }}
           >
             <ControlCenterGlyph />
-          </button>
-
-          <button
-            type="button"
-            data-testid="ps5-search-btn"
-            onClick={() => {
-              playCue("nav");
-              setControllerPopoverOpen(false);
-              setControlCenterOpen(false);
-              setToolsOverlayOpen(false);
-              setSearchOpen((v) => !v);
-            }}
-            title="Search or Add Games"
-            className="ps5-icon-circle"
-            style={{ width: 36, height: 36 }}
-          >
-            <SearchGlyph />
           </button>
 
           {/* Detached Standalone Player Docks / Controllers Button */}
@@ -1299,6 +1258,7 @@ export function PS5ThemeShell({
             <SettingsGearGlyph />
           </button>
 
+          {section==="games"&&<ProfilePicture key={communityIdentity?.uid} user={communityIdentity} updated={p=>{setCommunityIdentity(p);onIdentityChange?.(p)}}/>}
           {/* Compact Top Status Pill: "2.4 GHz · Player 1" (Quick Panel moved to bottom-right RGB pill!) */}
           <button
             type="button"
@@ -1339,14 +1299,8 @@ export function PS5ThemeShell({
                 width: 8,
                 height: 8,
                 borderRadius: "50%",
-                backgroundColor: activeSlot?.connected
-                  ? "#34D399"
-                  : activeSlot
-                    ? "#FBBF24"
-                    : "#64748B",
-                boxShadow: activeSlot?.connected
-                  ? "0 0 8px rgba(52, 211, 153, 0.85)"
-                  : undefined,
+                backgroundColor: statusColor,
+                boxShadow: online&&connectedPad?"0 0 8px #34D39999":undefined,
               }}
             />
             <span style={{ fontWeight: 600 }}>{pillLabel}</span>
@@ -1424,7 +1378,7 @@ export function PS5ThemeShell({
 
       {/* Bottom-Right RGB Controller Pill + Upward Quick Panel + Center RGB Controller + Piston Greeting */}
       {section === "games" && (
-        <PS5BottomControllerDock
+        <PS5BottomControllerDock dashboardSelected={dashboardSelected}
           open={controllerPopoverOpen}
           onToggleOpen={() => {
             setControlCenterOpen(false);
@@ -1434,7 +1388,7 @@ export function PS5ThemeShell({
           onClose={() => setControllerPopoverOpen(false)}
           slots={slots}
           activeSlot={activeSlot}
-          studioConfig={studioConfig}
+          studioConfig={{...studioConfig,rgb:{...studioConfig.rgb,brightness:controllerPopoverOpen?gameSirBrightness():studioConfig.rgb.brightness}}}
           cardFlipped={cardFlipped}
           onToggleCardFlip={() => {
             playCue("button");
@@ -1483,13 +1437,7 @@ export function PS5ThemeShell({
               dirtyCount: prev.dirtyCount + 1,
             }))
           }
-          onChangeRgbBrightness={(val) =>
-            onUpdateConfig((prev) => ({
-              ...prev,
-              rgb: { ...prev.rgb, brightness: val },
-              dirtyCount: prev.dirtyCount + 1,
-            }))
-          }
+          onChangeRgbBrightness={setDockBrightness}
           onVibrateTest={handleVibratePadTest}
           onSurpriseMe={handleSurpriseMe}
         />
@@ -1641,6 +1589,7 @@ export function PS5ThemeShell({
         }}
       >
         <div
+          className="vg-section"
           key={section}
           style={{
             flex: 1,
@@ -1653,7 +1602,6 @@ export function PS5ThemeShell({
           <PS5GamesHome
             games={orderedGames}
             featuredGame={featuredGame}
-            dailyPick={dailyPick}
             studioConfig={studioConfig}
             toast={actionToast}
             onSelectGame={(id) => {
@@ -1671,20 +1619,18 @@ export function PS5ThemeShell({
             }}
             onRescan={onRescanGames}
             onPlayGame={() => void handlePlayFeatured()}
-            news={newsItems}
             newsroom={newsroomFeed}
             spotlightItem={communitySpotlight}
             topCommunityItems={topCommunityItems}
             updateInfo={updateInfo}
             language={language}
-            onPlayNews={(item) => setActiveVideoNews(item)}
             onOpenCommunity={() => {
               playCue("nav");
               onSelectSection("community");
             }}
             onOpenUpdateModal={onOpenUpdateModal}
             currentlyPlayingTitle={currentlyPlaying?.matched_game_title ?? null}
-            hideNewsHub={isGameSirModel(activeSlot?.model_id)}
+            offline={offlineMode}
             onRefreshNewsroom={() => void refreshNewsroom(false)}
             onOpenWallpaperPicker={() => {
               playCue("button");
@@ -1704,7 +1650,8 @@ export function PS5ThemeShell({
 
         {section === "community" && (
           <div style={{ flex: 1, minHeight: 0, padding: "4px 44px 10px", display: "flex", flexDirection: "column" }}>
-            <CommunityPage
+            <CommunityPage initialIdentity={communityIdentity}
+              draftTitle={shareTitle} canPublish={!!activeSlot}
               slot={
                 activeSlot ?? {
                   slot_index: 1,
@@ -1797,12 +1744,15 @@ export function PS5ThemeShell({
               language={language}
               onSelectCategory={(cat) => {
                 if (cat === ps5StudioCat) return;
-                guardStudioSwitch(() => {
-                  playCue("nav");
-                  setPs5StudioCat(cat);
-                });
+                playCue("nav");
+                setPs5StudioCat(cat);
               }}
-              onOpenCommunity={() => {
+              onOpenCommunity={(share) => {
+                if(share){
+                  setShareTitle(activeSlot.display_name+" · "+studioConfig.edgeSlotNames[studioConfig.activeEdgeSlot]);
+                  onSelectSection("community");
+                  return;
+                }
                 guardStudioSwitch(() => {
                   playCue("nav");
                   onSelectSection("community");
@@ -1816,59 +1766,10 @@ export function PS5ThemeShell({
               onOpenEcoDetails={onOpenEcoDetails}
             />
           ) : (
-            <div
-              data-testid="ps5-studio-empty-state"
-              className="fx-fwoosh-in"
-              style={{
-                flex: 1,
-                display: "grid",
-                placeItems: "center",
-                padding: "24px 54px",
-              }}
-            >
-              <div
-                className="ps5-glass-sheet"
-                style={{
-                  maxWidth: 560,
-                  padding: "32px 36px",
-                  borderRadius: 24,
-                  textAlign: "center",
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  gap: 14,
-                }}
-              >
-                <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.14em", textTransform: "uppercase", color: "#89C2FF" }}>
-                  Controller Required
-                </div>
-                <h2 style={{ fontFamily: "var(--font-display)", fontSize: 28, fontWeight: 700, color: "#FFFFFF" }}>
-                  Connect or add a controller to tune
-                </h2>
-                <p style={{ fontSize: 14, color: "rgba(255,255,255,0.72)", lineHeight: 1.55 }}>
-                  No live EasySMX, GameSir, or XInput controller is currently assigned. Connect a pad via USB, 2.4 GHz dongle, or Bluetooth and scan, or pick a model to prepare an offline setup.
-                </p>
-                <div style={{ display: "flex", gap: 12, marginTop: 6 }}>
-                  <button
-                    type="button"
-                    data-testid="ps5-empty-scan-btn"
-                    onClick={onScanLiveControllers}
-                    className="ps5-frosted-pill"
-                    style={{ height: 42, padding: "0 20px", fontSize: 13.5 }}
-                  >
-                    Scan Connected Hardware
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="ps5-empty-add-btn"
-                    onClick={() => onOpenPickerForSlot(1)}
-                    className="ps5-frosted-pill-primary"
-                    style={{ height: 42, padding: "0 22px", fontSize: 13.5 }}
-                  >
-                    + Add Controller (P1)
-                  </button>
-                </div>
-              </div>
+            <div data-testid="ps5-studio-empty-state" className="studioOffline fx-fwoosh-in">
+              <h2>Connect a controller</h2><p>Connect via USB, receiver or Bluetooth to open Studio.</p>
+              <button data-testid="ps5-empty-scan-btn" onClick={onScanLiveControllers}>Scan again</button>
+              <button onClick={()=>onSelectSection("games")}>Back to Games</button>
             </div>
           ))}
         </div>
@@ -1887,7 +1788,7 @@ export function PS5ThemeShell({
           flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 20 }}>
+        <div className="vg-key-guide">
           <KeyBadge
             glyph="A"
             label="Select"
@@ -1909,13 +1810,13 @@ export function PS5ThemeShell({
           />
           <KeyBadge
             glyph="Y"
-            label="Rescan Games"
+            label="Rescan"
             color="#D9B675"
             onClick={onRescanGames}
           />
           <KeyBadge
             glyph="LB / RB"
-            label="Switch Tab"
+            label="Switch tabs"
             color="#C4D1E6"
             onClick={() => {
               if (section === "studio") {
@@ -1932,7 +1833,7 @@ export function PS5ThemeShell({
           />
           <KeyBadge
             glyph="Tab"
-            label="Control Center & Tools"
+            label="Control Center"
             color="#89C2FF"
             onClick={() => {
               playCue("nav");
@@ -1942,26 +1843,26 @@ export function PS5ThemeShell({
         </div>
 
         {section === "studio" && activeSlot && (
-          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-            <span
+          <div style={{ display: "flex", alignItems: "center", gap: 12,minWidth:0 }}>
+            <span role="status" title={applyFeedback||undefined}
               style={{
-                fontSize: 12.5,
+                fontSize: 12.5,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",
                 color:
-                  studioConfig.dirtyCount === 0 && applyFeedback
-                    ? "#6EE7B7"
+                  studioConfig.dirtyCount === 0 && applyFeedback?.includes("Retry device sync")
+                    ? "#ffd09a"
                     : "rgba(255,255,255,0.72)",
               }}
             >
               {studioConfig.dirtyCount === 0
-                ? applyFeedback || "All settings synced"
-                : `${studioConfig.dirtyCount} unsaved edits`}
+                ? applyFeedback || (activeSlot.connected ? "No pending edits" : "Offline draft")
+                : `${studioConfig.dirtyCount} ${uiText("unsaved edits")}`}
             </span>
             <button
               type="button"
-              disabled={studioConfig.dirtyCount === 0 && !isGameSirModel(activeSlot?.model_id)}
+              disabled={studioConfig.dirtyCount === 0 && !isGameSirModel(activeSlot?.model_id) && !applyFeedback?.includes("Retry device sync")}
               onClick={onApplyConfig}
               className="ps5-frosted-pill-primary"
-              style={{ height: 34, padding: "0 18px", fontSize: 13 }}
+              style={{ borderRadius: 4, height: 34, padding: "0 18px", fontSize: 13,flexShrink:0 }}
             >
               Apply Changes
             </button>
@@ -2096,7 +1997,7 @@ export function PS5ThemeShell({
                   { label: "Open Hardware Diagnostics & Device", run: () => openPs5StudioCategory("hardware") },
                   { label: "Open Tools & Settings Hub", run: () => setToolsOverlayOpen(true) },
                   { label: "Open Quick Tray Popover", run: () => onPreviewTrayPopover?.() },
-                  { label: "Choose / Scan Controller", run: () => onOpenPickerForSlot(activeSlot?.slot_index ?? 1) },
+                  ...(section==="games"?[{ label: "Choose / Scan Controller", run: () => onOpenPickerForSlot(activeSlot?.slot_index ?? 1) }]:[]),
                   { label: "Rescan All Installed Games", run: () => onRescanGames() },
                   { label: "Replay Console Wake Intro", run: () => onReplayIntro?.() },
                   { label: "Switch to Apex Theme", run: () => onSelectTheme("v027") },
@@ -2190,16 +2091,6 @@ export function PS5ThemeShell({
             onToggleHaptics={handleToggleHapticsLive}
             onToggleMouseMode={handleToggleMouseLive}
             onScanLiveControllers={onScanLiveControllers}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Full Horizon In-App Video Player Modal for Latest News */}
-      <AnimatePresence>
-        {activeVideoNews && (
-          <InAppVideoPlayerModal
-            item={activeVideoNews}
-            onClose={() => setActiveVideoNews(null)}
           />
         )}
       </AnimatePresence>
@@ -2438,10 +2329,18 @@ export function PS5ThemeShell({
                   Play {playWithProfileGame.title} with a Profile
                 </h2>
                 <p style={{ margin: "6px 0 0", fontSize: 13.5, color: "rgba(214, 226, 244, 0.76)", lineHeight: 1.5 }}>
-                  Choose an onboard bank or saved profile to flash and activate right before launching the game.
+                  Choose a bank to use now, or link one to switch automatically when the game starts.
                 </p>
               </div>
 
+              {activeSlot&&!isGameSirModel(activeSlot.model_id)&&<label className="vg-bank">
+                Switch automatically and restore on exit
+                <select key={activeSlot.model_id+playWithProfileGame.id} defaultValue={gameBank(activeSlot.model_id,playWithProfileGame.title)}
+                  onChange={e=>bindGame(activeSlot.model_id,playWithProfileGame.title,Number(e.target.value))}>
+                  <option value={0}>Off</option>
+                  {([1,2,3,4] as EdgeSlotIndex[]).map(i=><option key={i} value={i}>{i} · {studioConfig.edgeSlotNames[i]}</option>)}
+                </select>
+              </label>}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
                 {([1, 2, 3, 4] as EdgeSlotIndex[]).map((bankIdx) => {
                   const isGs = Boolean(activeSlot && isGameSirModel(activeSlot.model_id));
@@ -2826,14 +2725,17 @@ function PS5ControllersView({
             minHeight: 300,
           }}
         >
+          {activeSlot && <div aria-hidden style={{position:"absolute",inset:"5% 0",borderRadius:"50%",background:"radial-gradient(closest-side,"+activeSlot.accent_hex+"47,transparent)",pointerEvents:"none"}}/>}
           {activeSlot ? (
             <motion.img
               key={`${activeSlot.model_id}-${activeSlot.finish_id}-${cardFlipped}`}
-              initial={{ opacity: 0, scale: 0.92, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: [0, -7, 0] }}
+              className="vg-controller"
+              initial={{ opacity: 0, scale: 0.96, rotateY:cardFlipped?-50:50,transformPerspective:1100 }}
+              animate={{ opacity: 1, scale: 1, rotateY:0, y: [0, -7, 0] }}
               transition={{
-                opacity: { duration: 0.22 },
-                scale: { type: "spring", stiffness: 320, damping: 26 },
+                opacity: { duration: 0.29 },
+                rotateY:{duration:.51,ease:[.22,.74,.2,1]},
+                scale: { type: "spring", stiffness: 230, damping: 26 },
                 y: { repeat: Infinity, duration: 5.2, ease: "easeInOut" },
               }}
               src={cardFlipped ? activeSlot.rear_image_path : activeSlot.image_path}
@@ -3094,10 +2996,9 @@ const HeroGameTitleWordmark = memo(function HeroGameTitleWordmark({ game }: { ga
   );
 });
 
-const PS5GamesHome = memo(function PS5GamesHome({
+export const PS5GamesHome = memo(function PS5GamesHome({
   games,
   featuredGame,
-  dailyPick,
   studioConfig,
   toast,
   onSelectGame,
@@ -3105,24 +3006,21 @@ const PS5GamesHome = memo(function PS5GamesHome({
   onOpenStudio,
   onRescan,
   onPlayGame,
-  news,
   newsroom,
   spotlightItem,
   topCommunityItems,
   updateInfo,
   language,
-  onPlayNews,
   onOpenCommunity,
   onOpenUpdateModal,
   currentlyPlayingTitle,
-  hideNewsHub = false,
+  offline = false,
   onRefreshNewsroom,
   onOpenWallpaperPicker,
   onOpenGameContextMenu,
 }: {
   games: GameEntry[];
   featuredGame: GameEntry | null;
-  dailyPick: DailyGamePick | null;
   studioConfig: StudioConfigState;
   toast: string | null;
   onSelectGame: (id: string) => void;
@@ -3130,22 +3028,23 @@ const PS5GamesHome = memo(function PS5GamesHome({
   onOpenStudio: (tab?: StudioTabId) => void;
   onRescan: () => void;
   onPlayGame: () => void;
-  news: NewsDispatchItem[];
   newsroom: NewsroomFeedResponse | null;
   spotlightItem: CommunityItem | null;
   topCommunityItems: CommunityItem[];
   updateInfo: UpdateCheckResult | null;
   language: string;
-  onPlayNews: (item: NewsDispatchItem) => void;
   onOpenCommunity: () => void;
   onOpenUpdateModal: () => void;
   currentlyPlayingTitle?: string | null;
-  hideNewsHub?: boolean;
+  offline?: boolean;
   onRefreshNewsroom?: () => void;
   onOpenWallpaperPicker: () => void;
   onOpenGameContextMenu: (game: GameEntry, clientX: number, clientY: number) => void;
 }) {
-  const shelfGames = games.slice(0, 14);
+  const rail=useGameRail(featuredGame?.id);
+  const focusIndex=games.findIndex(g=>g.id===featuredGame?.id);
+  const start=Math.max(0,focusIndex-13);
+  const shelfGames = games.slice(start,start+14);
   const activeBankName =
     studioConfig.edgeSlotNames[studioConfig.activeEdgeSlot] || "Default";
   const accentColor = featuredGame?.accent_hex || "#3B82F6";
@@ -3166,33 +3065,41 @@ const PS5GamesHome = memo(function PS5GamesHome({
       {/* Top Large Console OS Game Dock (Pure GPU transform scale, ZERO layout reflows!) */}
       <div style={{ display: "flex", alignItems: "center", gap: 18 }}>
         <div
-          className="scroll-clean"
+          ref={rail}
+          className="vg-game-rail"
           style={{
+            position:"relative",
             display: "flex",
             alignItems: "center",
             gap: 22,
             overflowX: "auto",
-            padding: "26px 20px 24px",
-            margin: "-14px -10px -10px",
+            overflowY: "hidden",
+            width: "100%",
+            padding: "36px 32px 42px",
+            margin: "-24px -22px -28px",
           }}
         >
           {shelfGames.map((g) => {
             const isSelected = featuredGame?.id === g.id;
-            const isDaily = dailyPick?.game_id === g.id;
+            const playing = currentlyPlayingTitle?.toLowerCase() === g.title.toLowerCase();
+            const status = playing ? "Playing" : null;
+            const label = status && <span className="vg-game-status" data-playing={!!playing}>{status}</span>;
             return (
               <div
-                key={g.id}
+                key={g.id} className="vg-rail-cell"
                 style={{ display: "flex", alignItems: "center", gap: 22, flexShrink: 0 }}
               >
                 <button
                   type="button"
                   data-custom-context-menu="true"
+                  aria-current={isSelected?"true":undefined}
                   onClick={() => onSelectGame(g.id)}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
                     onOpenGameContextMenu(g, e.clientX, e.clientY);
                   }}
+                  aria-label={status ? g.title + ", " + status : g.title}
                   data-testid={`ps5-game-tile-${g.id}`}
                   className={`ps5-game-tile no-spring${isSelected ? " ps5-game-tile-selected ps5-focus-halo" : ""}`}
                   style={{
@@ -3200,8 +3107,8 @@ const PS5GamesHome = memo(function PS5GamesHome({
                       ? "none"
                       : "1px solid rgba(255, 255, 255, 0.18)",
                     boxShadow: isSelected
-                      ? `0 18px 34px rgba(0, 0, 0, 0.62), 0 0 22px ${accentColor}34`
-                      : "0 10px 20px rgba(0, 0, 0, 0.4)",
+                      ? `0 6px 14px rgba(0,0,0,.44), 0 0 12px ${accentColor}26`
+                      : "0 5px 12px rgba(0, 0, 0, 0.36)",
                   }}
                 >
                   <GameCoverArt
@@ -3209,61 +3116,12 @@ const PS5GamesHome = memo(function PS5GamesHome({
                     variant="portrait"
                     style={{ width: "100%", height: "100%", objectFit: "cover" }}
                   />
-                  {currentlyPlayingTitle &&
-                  g.title.toLowerCase() === currentlyPlayingTitle.toLowerCase() ? (
-                    <span
-                      style={{
-                        position: "absolute",
-                        top: 9,
-                        left: 9,
-                        padding: "3px 9px",
-                        borderRadius: 999,
-                        backgroundColor: "rgba(6, 46, 36, 0.92)",
-                        border: "1px solid rgba(52, 211, 153, 0.72)",
-                        fontSize: 9.5,
-                        fontWeight: 800,
-                        letterSpacing: "0.06em",
-                        color: "#A7F3D0",
-                        textTransform: "uppercase",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 5,
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 5.5,
-                          height: 5.5,
-                          borderRadius: "50%",
-                          backgroundColor: "#34D399",
-                        }}
-                      />
-                      Playing
-                    </span>
-                  ) : isDaily ? (
-                    <span
-                      style={{
-                        position: "absolute",
-                        top: 9,
-                        left: 9,
-                        padding: "3px 9px",
-                        borderRadius: 999,
-                        backgroundColor: "rgba(6, 12, 24, 0.88)",
-                        border: "1px solid rgba(137, 194, 255, 0.5)",
-                        fontSize: 9.5,
-                        fontWeight: 700,
-                        letterSpacing: "0.06em",
-                        color: "#FFFFFF",
-                        textTransform: "uppercase",
-                      }}
-                    >
-                      Play Today
-                    </span>
-                  ) : null}
                 </button>
 
+                {!isSelected && label}
                 {isSelected && (
-                  <div style={{ paddingRight: 10, maxWidth: 260 }}>
+                  <div className="vg-game-caption" style={{ paddingRight: 10, maxWidth: 260 }}>
+                    {label}
                     <div
                       style={{
                         fontFamily: "var(--font-display)",
@@ -3295,7 +3153,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
             );
           })}
 
-          <button
+          <div className="vg-rail-cell" style={{flexShrink:0}}><button
             type="button"
             data-testid="ps5-library-tile"
             onClick={onOpenSearch}
@@ -3306,7 +3164,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
               borderRadius: 20,
               border: "1px solid rgba(255,255,255,0.18)",
               backgroundColor: "rgba(12, 18, 30, 0.78)",
-              boxShadow: "0 10px 20px rgba(0, 0, 0, 0.38)",
+              boxShadow: "0 5px 12px rgba(0, 0, 0, 0.34)",
               color: "#FFFFFF",
               cursor: "pointer",
               display: "flex",
@@ -3321,38 +3179,25 @@ const PS5GamesHome = memo(function PS5GamesHome({
             <span style={{ fontSize: 12.5, fontWeight: 600, color: "rgba(255,255,255,0.9)" }}>
               Library
             </span>
-          </button>
+          </button></div>
         </div>
       </div>
 
-      {/* Mid Row: Left 4-Module Latest News Hub (hidden when user is in GameSir mode) */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "flex-start",
-          margin: "8px 0",
-          minHeight: hideNewsHub ? 170 : undefined,
-        }}
-      >
-        {!hideNewsHub && (
-          <HorizonNewsHub
-            news={news}
+      <div style={{ minHeight: 120 }}>
+          <HorizonNewsHub offline={offline}
             newsroom={newsroom}
             spotlightItem={spotlightItem}
             topCommunityItems={topCommunityItems}
             updateInfo={updateInfo}
             language={language}
-            onPlayVideoNews={onPlayNews}
             onOpenCommunity={onOpenCommunity}
             onOpenUpdateModal={onOpenUpdateModal}
             onRefreshNewsroom={onRefreshNewsroom}
           />
-        )}
       </div>
 
-      {/* Bottom Hero Row: Left Game Wordmark + Actions | Center-Bottom "Support me ?" Line-Draw Widget */}
-      <div
+      {/* Active game */}
+      <div className="vg-hero-row"
         style={{
           display: "flex",
           alignItems: "flex-end",
@@ -3363,7 +3208,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
       >
         {/* Left Game Title / High-Res Wordmark + Clean Actions */}
         <div style={{ maxWidth: 660 }}>
-          <HeroGameTitleWordmark game={featuredGame} />
+          <div key={featuredGame?.id} className="vg-game-wordmark"><HeroGameTitleWordmark game={featuredGame} /></div>
 
           <div
             style={{
@@ -3380,13 +3225,14 @@ const PS5GamesHome = memo(function PS5GamesHome({
                 <span
                   data-testid="hero-currently-playing-badge"
                   style={{
-                    padding: "3px 10px",
-                    borderRadius: 999,
-                    background: "rgba(16, 185, 129, 0.22)",
-                    border: "1px solid rgba(52, 211, 153, 0.58)",
-                    color: "#A7F3D0",
+                    padding: "3px 9px",
+                    borderRadius: 6,
+                    background: "rgba(15, 23, 42, 0.72)",
+                    backdropFilter: "blur(10px)",
+                    border: "1px solid rgba(255, 255, 255, 0.20)",
+                    color: "#F8FAFC",
                     fontSize: 11.5,
-                    fontWeight: 700,
+                    fontWeight: 600,
                     display: "inline-flex",
                     alignItems: "center",
                     gap: 6,
@@ -3394,14 +3240,13 @@ const PS5GamesHome = memo(function PS5GamesHome({
                 >
                   <span
                     style={{
-                      width: 6.5,
-                      height: 6.5,
+                      width: 5,
+                      height: 5,
                       borderRadius: "50%",
-                      backgroundColor: "#34D399",
-                      boxShadow: "0 0 8px #34D399",
+                      backgroundColor: "#38BDF8",
                     }}
                   />
-                  Currently Playing
+                  Playing Now
                 </span>
               )}
             <p
@@ -3414,17 +3259,19 @@ const PS5GamesHome = memo(function PS5GamesHome({
             >
               {featuredGame
                 ? `${featuredGame.platform} · ${featuredGame.genre || "PC Title"} · Setup: ${activeBankName}`
-                : "Scan Steam, Epic, Riot, HoYoPlay, Roblox, or add a game folder to begin."}
+                : linux
+                  ? "Scan Steam, Heroic, Lutris, desktop games, or add a game folder to begin."
+                  : "Scan Steam, Epic, Riot, HoYoPlay, Roblox, or add a game folder to begin."}
             </p>
           </div>
 
-          <div style={{ marginTop: 20, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div className="vg-launch">
             {featuredGame ? (
               <button
                 type="button"
                 data-testid="ps5-play-btn"
                 onClick={onPlayGame}
-                className="ps5-frosted-pill-primary"
+                className="vg-launch-main"
                 style={{ height: 48, padding: "0 34px", fontSize: 16 }}
               >
                 &#9654;&nbsp; {tr(language, "play")}
@@ -3433,7 +3280,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
               <button
                 type="button"
                 onClick={onRescan}
-                className="ps5-frosted-pill-primary"
+                className="vg-launch-main"
                 style={{ height: 48, padding: "0 28px", fontSize: 15.5 }}
               >
                 {tr(language, "rescanGames")}
@@ -3444,17 +3291,18 @@ const PS5GamesHome = memo(function PS5GamesHome({
               type="button"
               data-testid="ps5-configure-btn"
               onClick={() => onOpenStudio("buttons")}
-              className="ps5-frosted-pill"
+              className="vg-launch-label"
               style={{ height: 48, padding: "0 24px", fontSize: 15 }}
             >
               {tr(language, "openStudio")}
             </button>
+            <button type="button" data-testid="learn-home" className="vg-launch-label" style={{height:48,padding:"0 14px"}} onClick={()=>window.dispatchEvent(new Event("vg-learn"))}>Play &amp; Learn</button>
 
             <button
               type="button"
               onClick={onRescan}
               title="Rescan installed games"
-              className="ps5-icon-circle"
+              className="vg-launch-tool"
               style={{ width: 48, height: 48 }}
             >
               <RefreshGlyph />
@@ -3464,7 +3312,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
               type="button"
               onClick={onOpenSearch}
               title="Add a custom game or folder"
-              className="ps5-icon-circle"
+              className="vg-launch-tool"
               style={{ width: 48, height: 48, fontSize: 20, fontWeight: 700 }}
             >
               +
@@ -3476,7 +3324,7 @@ const PS5GamesHome = memo(function PS5GamesHome({
                 data-testid="horizon-wallpaper-btn"
                 onClick={onOpenWallpaperPicker}
                 title="Change game background wallpaper"
-                className="ps5-frosted-pill"
+                className="vg-launch-label"
                 style={{ height: 48, padding: "0 18px", fontSize: 13 }}
               >
                 Wallpaper

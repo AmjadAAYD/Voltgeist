@@ -379,7 +379,12 @@ impl MotorSettings {
         shutdown_minutes: Option<u32>,
     ) -> Self {
         let scale = |v: u8| -> u8 {
-            let scaled = (u32::from(v.min(100)) * u32::from(master_pct.min(100)) * 255) / 10_000;
+            if master_pct == 0 {
+                return 0;
+            }
+            // Write each motor channel directly as the hardware ceiling (0..=255) without
+            // double-scaling by master_pct, which otherwise attenuates game and haptics rumble twice.
+            let scaled = (u32::from(v.min(100)) * 255 + 50) / 100;
             scaled.min(255) as u8
         };
         Self {
@@ -1026,6 +1031,8 @@ pub struct StudioApplyPayload {
     pub rgb_mode: String,
     pub rgb_brightness: u8,
     pub rgb_speed: u8,
+    #[serde(default)]
+    pub skip_rgb_write: bool,
     pub macros: Vec<StudioMacroSlotInput>,
 }
 
@@ -1416,6 +1423,7 @@ mod tests {
             rgb_mode: "Prism Wave".into(),
             rgb_brightness: 80,
             rgb_speed: 55,
+            skip_rgb_write: false,
             macros: vec![StudioMacroSlotInput {
                 slot_name: "M1".into(),
                 loop_interval_ms: 0,
@@ -1463,5 +1471,21 @@ mod tests {
         assert!(decoded_keys.contains(&Key::A));
         assert!(decoded_keys.contains(&Key::RT));
         assert!(layout.keys_for_mask(prog.steps[1].mask).is_empty());
+    }
+
+    #[test]
+    fn motor_settings_scale_directly_without_master_attenuation() {
+        let active = MotorSettings::from_percents(80, 60, 50, 100, 75, Some(15));
+        assert_eq!(active.left_grip, 204);
+        assert_eq!(active.right_grip, 153);
+        assert_eq!(active.left_trigger, 128);
+        assert_eq!(active.right_trigger, 255);
+        assert_eq!(active.shutdown_minutes, Some(15));
+
+        let muted = MotorSettings::from_percents(80, 60, 50, 100, 0, None);
+        assert_eq!(muted.left_grip, 0);
+        assert_eq!(muted.right_grip, 0);
+        assert_eq!(muted.left_trigger, 0);
+        assert_eq!(muted.right_trigger, 0);
     }
 }

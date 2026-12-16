@@ -60,6 +60,39 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+img,
+svg,
+a,
+button {
+  -webkit-user-drag: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+[contenteditable="true"],
+[data-selectable="true"] {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+dialog,
+dialog * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+dialog input,
+dialog textarea,
+dialog [contenteditable="true"],
+dialog [data-selectable="true"] {
+  user-select: text !important;
+  -webkit-user-select: text !important;
 }
 
 html,
@@ -73,6 +106,7 @@ body,
   font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Exact ZoneBackdrop.cs illuminated royal-navy stage */
@@ -1237,26 +1271,8 @@ input[type="number"] {
 /* ============================================================================
  * CONSOLE OS WAKE HANDOFF (macOS Smoked-Glass Focus + Staggered UI Settle)
  * ============================================================================ */
-.wake-backdrop-layer {
-  transition: filter 1100ms var(--ease-calm), transform 1100ms var(--ease-calm);
-}
-
-[data-wake-phase="waking"] .wake-backdrop-layer {
-  filter: blur(22px) brightness(0.42);
-  transform: scale(1.032);
-}
-
-[data-wake-phase="focusing"] .wake-backdrop-layer {
-  filter: blur(10px) brightness(0.76);
-  transform: scale(1.012);
-}
-
-[data-wake-phase="settling"] .wake-backdrop-layer,
-[data-wake-phase="done"] .wake-backdrop-layer {
-  filter: blur(0px) brightness(1);
-  transform: scale(1);
-}
-
+.wake-backdrop-layer { transition: opacity .5s var(--ease-calm); }
+[data-wake-phase="waking"] .wake-backdrop-layer {opacity:.4}
 .wake-ui-part {
   transition: opacity 640ms var(--ease-calm), transform 740ms var(--ease-calm);
 }
@@ -1264,7 +1280,7 @@ input[type="number"] {
 [data-wake-phase="waking"] .wake-ui-part,
 [data-wake-phase="focusing"] .wake-ui-part {
   opacity: 0;
-  transform: translateY(12px) scale(0.988);
+  transform: translate3d(0,8px,0);
   pointer-events: none;
 }
 
@@ -1518,12 +1534,6 @@ html.x20-window-hidden .x20-support-wrap {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(12, 16, 26, 0.72) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   font-size: 12px;
   font-weight: 500;
   color: rgba(235, 242, 252, 0.90);
@@ -1545,17 +1555,21 @@ html.x20-window-hidden .x20-support-wrap {
   will-change: transform;
 }
 
+@media (hover:hover) and (pointer:fine) {
 .ps5-game-tile:hover {
   transform: translateZ(0) translateY(-4px) scale(1.05);
 }
 
+}
 .ps5-game-tile-selected {
   transform: translateZ(0) scale(1.14);
   border-radius: 22px;
 }
 
+@media (hover:hover) and (pointer:fine) {
 .ps5-game-tile-selected:hover {
   transform: translateZ(0) translateY(-3px) scale(1.16);
+}
 }
 
 /* ============================================================================
@@ -1603,6 +1617,16 @@ html.x20-gpu-lite .ps5-mote {
 
 html.x20-gpu-lite .hz-pill-border-mask {
   display: none !important;
+}
+
+html.x20-gpu-lite .hz-living-atmo {
+  mix-blend-mode: normal !important;
+  opacity: 0.34 !important;
+}
+
+html.x20-gpu-lite .hz-atmo-layer,
+html.x20-gpu-lite .hz-atmo-orb {
+  will-change: auto !important;
 }
 
 html.x20-gpu-lite .wake-backdrop-layer {
@@ -2248,3 +2272,43 @@ body.hud-overlay-doc #root {
   background:
     radial-gradient(52% 40% at 84% 72%, rgba(168, 85, 247, 0.36) 0%, transparent 68%);
 }
+
+.vg-hero-stage {position:absolute; inset:0; overflow:hidden; contain:strict; background:#10151d}
+.vg-game-scene {position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; transform:translateZ(0); backface-visibility:hidden; will-change:opacity,transform}
+.vg-hero-stage::after {
+  content:""; position:absolute; inset:0;
+  background:linear-gradient(0deg,rgba(4,7,13,.78),transparent 42%,transparent 66%,rgba(4,7,13,.64)),
+    linear-gradient(90deg,rgba(5,8,14,.35),rgba(8,10,17,.03) 63%,rgba(8,10,17,.13));
+}
+.vg-game-rail {min-width:0; overscroll-behavior-inline:contain}
+.vg-game-rail .ps5-game-tile {transition:transform 250ms cubic-bezier(.22,1,.36,1); flex-shrink:0;}
+.vg-game-rail .ps5-game-tile:active {transform:scale(.98);transition-duration:100ms}
+.vg-game-rail .ps5-game-tile-selected:active {transform:scale(1.09)}
+@media(prefers-reduced-motion:no-preference){
+  .vg-game-caption {animation:vg-caption 250ms cubic-bezier(.22,1,.36,1) both}
+  .vg-game-wordmark {animation:vg-wordmark 280ms cubic-bezier(.22,1,.36,1) both}
+}
+@keyframes vg-caption {from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
+@keyframes vg-wordmark {from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){
+  .vg-game-rail .ps5-game-tile {transition:none!important}
+  .vg-game-rail .ps5-game-tile-selected:after {animation:none!important}
+}
+
+.vg-game-rail[data-still=true] .ps5-game-tile {transition:none!important}
+.vg-game-rail[data-still=true] .ps5-game-tile-selected::after,
+.vg-game-rail[data-still=true] .vg-game-caption,
+[data-testid=ps5-games-home]:has(.vg-game-rail[data-still=true]) .vg-game-wordmark {animation:none!important}
+
+.vg-game-rail{scrollbar-width:none!important;overscroll-behavior:contain;box-sizing:border-box;overflow-anchor:none}
+.vg-game-rail::-webkit-scrollbar{display:none!important;width:0;height:0}
+.vg-game-rail .ps5-game-tile:focus-visible,.vg-game-rail .ps5-game-tile-selected{outline:2px solid #f1f7ff;outline-offset:4px}
+.vg-game-rail .vg-rail-cell:has([aria-current=true]){position:relative;z-index:1}
+.vg-game-rail .vg-rail-cell{isolation:isolate}
+
+.vg-game-rail .vg-rail-cell{position:relative}
+.vg-game-status{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;line-height:18px;color:white;white-space:nowrap;text-shadow:0 1px 4px #000,0 1px 8px #000;pointer-events:none}
+.vg-game-status::before{content:"";width:6px;height:6px;background:#ffce73;border-radius:50%;box-shadow:0 0 4px #0008}
+.vg-game-status[data-playing=true]::before{background:#34d399}
+.vg-game-caption .vg-game-status{margin-bottom:5px}
+.vg-rail-cell>.vg-game-status{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);background:#080e17cb;border-radius:12px;padding:1px 9px}

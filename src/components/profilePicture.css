@@ -1,0 +1,113 @@
+.vgPortrait,
+.vgPictureInput label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: #edf2fb;
+}
+button.vgPortrait {
+  padding: 0;
+  border: 1px solid #ffffff45;
+  background: #161d28a8;
+  flex: none;
+  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+}
+.vgPortrait[data-large="true"] {
+  width: 56px;
+  height: 56px;
+}
+.vgPortrait img,
+.vgPortrait svg {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+.vgPortrait:hover,
+.vgPictureInput label:focus-within {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.vgPictureInput label {
+  gap: 14px;
+  padding: 0.55em 0;
+  font-size: 16px;
+}
+.vgPictureInput input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.vgPictureInput img,
+.vgPictureInput svg {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: #ffffff12;
+}
+.vgPictureDialog {
+  margin: auto;
+  padding: 34px;
+  width: min(440px, 90vw);
+  border: 1px solid #ffffff24;
+  background: linear-gradient(145deg, #252c36, #0a0f16);
+  color: white;
+  text-align: left;
+  border-radius: 10px;
+  box-shadow: 0 24px 70px #0007;
+}
+.vgPictureDialog::backdrop {
+  background: #04060c99;
+}
+.vgPictureDialog h2 {
+  font-weight: 400;
+  margin: 0 0 1em;
+}
+.vgPictureDialog p {
+  color: #bbc8db;
+  margin: 1em 0;
+  line-height: 1.5;
+}
+.vgPictureDialog footer {
+  display: flex;
+  justify-content: end;
+  gap: 10px;
+  padding-top: 12px;
+}
+.vgPictureDialog button {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 4px;
+  color: white;
+  background: #ffffff12;
+}
+.vgPictureDialog button:last-child {
+  color: #121620;
+  background: #f5f7fa;
+}
+.vgPictureDialog button:disabled {
+  opacity: 0.48;
+}
+
+.vgMemberPortrait{width:34px;height:34px;position:relative;flex:none;display:grid;place-items:center;background:#596679;color:#dce4ed;border-radius:50%}
+.vgMemberPortrait>img:first-child,.vgMemberPortrait svg{width:100%;height:100%;border-radius:50%;object-fit:cover}
+.vgMemberPortrait svg>*{fill:currentColor;stroke:none}
+.vgMemberPortrait .vgPortraitBadge{position:absolute;width:17px;height:17px;right:-3px;bottom:-2px;filter:drop-shadow(0 1px 2px #070c14)}
+.artSubmit{display:grid;gap:12px;padding:8px;min-height:0;overflow:auto}
+.artSubmit h2{font-weight:400;font-size:25px}
+.artSubmit p{color:#c3cedb;line-height:1.5}
+.artSubmit img{max-height:26vh;width:100%;object-fit:contain}
+.artSubmit .gameMatches{max-height:145px;overflow:auto}
+.artSubmit .gameMatches button,.artSubmit .artChoose{display:flex;gap:14px;align-items:center;width:100%;padding:10px;cursor:pointer;border-bottom:1px solid #ffffff24}
+.artSubmit .artChoose{position:relative}
+.artSubmit .artChoose input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.artSubmit .artChoose:focus-within{outline:1px solid white}
+.artSubmit button[aria-pressed=true]{color:#b9dfff;background:#9cd4ff15}
+.artSubmit .artSend{background:#f2f5fb;color:#131820;justify-content:center;padding:12px}
+.artSubmit button:disabled{opacity:.45}
