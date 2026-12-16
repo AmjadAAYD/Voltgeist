@@ -2,20 +2,93 @@
 
 ## [V0.029] - 2026-12-16
 
+**Voltgeist V0.029 for Windows and Linux** adds interactive controller previews, expands GameSir and 8BitDo configuration, and introduces guided diagnostics and optional practice lessons. The changes below cover [everything since V0.028](https://github.com/AmjadAAYD/Voltgeist/compare/v0.028...v0.029).
+
 ### Controller support
-- Configure supported GameSir and 8BitDo controllers alongside EasySMX. Hardware features depend on model, connection and firmware. Some models support PC Mode only.
-- Select 8–12 bit stick resolution per bank on the GameSir G7 Pro 8K. Requested resolution may differ from device output.
-- Switch between 2D and interactive 3D views, with 47 finishes downloaded as needed. First use of each 3D finish requires internet access unless its pack is installed locally.
-- Preview lighting, mapping and X20 Pro screen artwork. Test stick motion, trigger travel and buttons, or record intermittent disconnects in Diagnostics.
 
-### Studio and Community
-- Try optional Play & Learn lessons with a gamepad or sample inputs. Compare curves and save a separate setup.
-- Updated game profiles, keyboard and mouse controls, haptics, desktop overlay and the compact game status display.
-- Updated Workshop profiles, badges, handle checks and wallpaper moderation. Added 13 interface languages including right-to-left Arabic. Some system messages may still appear in English.
-- Added Linux input and desktop integrations, startup animation options and checksum checks for updates.
+| Controller | What changed |
+| --- | --- |
+| GameSir G7 Pro 8K | Choose 8, 9, 10, 11 or 12 bits for both sticks in each bank. A separate switch limits PC Mode output to that depth. |
+| GameSir G7 Pro, G7 SE, Cyclone 2 and Tarantula Pro 8K | Updated model-specific Studio controls, profiles, input checks and previews. Available lighting zones, paddles, banks and trigger options depend on the pad. |
+| 8BitDo Ultimate 2 Wireless, Ultimate Bluetooth, Ultimate 2.4G and Pro 2 | Added native HID configuration paths on Windows and Linux, with firmware queries, profile reads and supported writes. |
+| 8BitDo Ultimate 2C and Ultimate 3-mode | Added PC Mode profiles, software remapping and input previews. These models do not have the same onboard editor as the four above. |
+| EasySMX X01 | Added a wired Windows reader, extra-button indicators, photo-based controls and session linking. PC Mode support depends on how the controller identifies itself. |
+| EasySMX X20 Pro | Reworked screen artwork, lighting previews and control mapping. The Screen tab shows the editable image beside the controller preview. |
 
-### Installing
-Choose the Windows setup EXE, portable EXE or MSI. Linux packages include a Debian package, AppImage and setup archive. Back up profiles before upgrading. Windows packages are unsigned. Physical writes and reported diagnostics have not been verified on every model.
+- Added per-player input checks and separate local PC profiles across the 21-entry controller catalog. An offline assignment can be used to explore Studio without connecting hardware.
+- Added 8BitDo profile integrity checks and writes that send only changed sections. Added battery reporting on compatible receivers, plus Fire Ring lighting and macro drafts where available.
+- Added GameSir curves, X01 controls, 8BitDo editors and input checks to Apex alongside Horizon.
+- Updated Xbox and 8BitDo artwork, front and rear views, available finishes and button placement. The Ultimate Bluetooth and 2.4G previews now reflect their different face-button layouts.
+
+### Controller previews and the HUD
+
+- Switch between 2D diagrams and interactive 3D models. Voltgeist remembers the Studio view across tabs and launches, with separate preferences for the dashboard and picker.
+- Added 47 downloadable controller finishes. Voltgeist checks the downloaded file against its expected SHA-256 hash and caches it locally. The desktop installer no longer needs every finish bundled inside it.
+- Left-drag to rotate, right-drag to pan, scroll to zoom up to 6× and double-click to reset. Right-dragging inside the viewer no longer opens a context menu.
+- Updated live button, D-pad, trigger and stick feedback, rear views and mapping guides. The diagrams keep their labels anchored while assigning controls.
+- Updated lighting previews to follow the selected colour, brightness, effect and animation speed. Added cable and dock previews for supported charging states.
+- Reworked the controller HUD, added a global overlay shortcut and updated X01 and 8BitDo input indicators.
+
+### Studio, profiles and PC Mode
+
+- Simplified profile management. Rename a slot, link it to a game and compare its tuning with the app defaults. GameSir retains its own game-profile controls.
+- Added inline hardware trigger controls, stick trajectory settings, a five-second measurement tool and clearer deadzone, response and output labels.
+- Reworked Keyboard and Mouse mapping with controller diagrams, mouse buttons M1–M5 and adjustable Turbo. Keyboard mapping is available when PC Mode is active.
+- Added a customizable, controller-driven Aim Drill in Precision Lab. Updated vibration balance, motor tests and pattern previews.
+- Replaced the standalone lighting-strip preview with the controller in Lighting. Screen editing now previews fit, crop, rotation, zoom, position, brightness and contrast together.
+- Added setup cover selection, clearer unsaved-change prompts and a way to revert a Community curve. Eco Mode locks controls affected by power saving.
+
+### Diagnostics and Play & Learn
+
+- Choose from up to 25 symptoms in Settings → Hardware & Diagnostics. Options depend on the selected controller. Checks cover disconnects, missing devices, duplicate input, battery reporting, sticks, triggers, buttons, lighting and screen transfer availability.
+- Record a session before playing to see when a controller disappeared and how long it was offline. On Windows, compare drop times with USB events and power settings, then save a report.
+- Added five-second input samples with axis ranges, resting offset, peak travel and observed buttons. Missing input is reported as insufficient evidence.
+- Added eight optional lessons covering aim, drift, triggers, remapping, profiles, Community curves, lighting and screen artwork. Use live or sample input, replay motion, compare settings and save supported changes as a separate setup.
+- Removed mandatory controller selection from welcome. Practice does not write settings to the controller.
+
+### Games, navigation and appearance
+
+- Reworked the controller popup, dashboard placement, quick controls and media player. The dashboard artwork follows the popup as it expands and collapses.
+- Replaced the large search and game panels with a compact top-row search. Ctrl+K opens commands. When a game is detected, search moves aside for artwork, session time and game status. Long titles scroll only when needed.
+- Added grey, red and green connection indicators for offline, online without a connected controller, and online with a controller.
+- Reworked Settings, language selection and navigation targets. Added 13 interface languages, right-to-left Arabic layout and localized dialogs and status messages.
+- Added five launch animations — Flow, Cascade, Ascent, Crosscurrent and Tide. Choose one, cycle on launch or turn the intro off. Added separate Games and Studio motion choices, intensity controls and a system cursor option.
+- Updated the Windows app icon, added optional tray startup and battery notifications, and added taskbar choices for battery, tab position or off. The tab indicator is visual and does not represent a download.
+- Added a News drawer with manufacturer videos, reviews, Workshop highlights, release notes and unread indicators. Removed the Play Today label from game artwork.
+- Expanded curated game wallpapers and improved carousel navigation. Moved the large game index and artwork lookup online while keeping a smaller offline catalog.
+- Updated Discord activity across the controller catalog, including additional Discord clients on Linux.
+
+### Community and Workshop
+
+- Check the saved handle at startup and unlock Community after a successful claim. Guest actions remain unavailable until a handle is registered.
+- Profile pictures update immediately. Added default portraits, equipped badges, Workshop membership dates and the earliest recorded local use when available.
+- Added game-specific wallpaper submissions with moderator approval before public display.
+- Updated public chat, member lists, requests and publishing. Members can delete their own messages and comments. Moderators can remove other submissions. Added confirmation and repeat-submission protection.
+
+### Linux
+
+- Added evdev input, uinput virtual gamepad output, per-player force feedback, keyboard and mouse bindings, optional gamepad isolation and active-player configuration syncing.
+- Added device permissions and Bluetooth setup guidance, controller rules and tools to remove optional PC Mode configuration.
+- Expanded game discovery for Heroic, Lutris, desktop entries and games under ~/Games. Added Gamescope support, fullscreen detection and Steam Deck setup guidance.
+- Updated Linux desktop integration, ambient lighting capture, app icons and install scripts. Fixed JSON request headers and local identity file permissions.
+
+### Fixes and cleanup
+
+- Stopped routine GameSir background polling from competing with gameplay and added handling for the manufacturer app running alongside Voltgeist.
+- Reject incomplete or mismatched GameSir profile responses. A missing reply can no longer appear as a valid default profile.
+- Fixed stale X01 connections and extra-button profile switching. Diagnostics, calibration and PC Mode now follow the selected player instead of silently using another pad.
+- Fixed false game detection from hidden or abandoned processes. Status can now update when a game changes its window title without changing its name.
+- Fixed controller clipping, oversized previews, stale finishes and the brief 2D flash while returning to a 3D tab. Removed the floating 3D shortcut that overlapped other controls.
+- Removed inactive controller-hiding switches, duplicate controller artwork and obsolete X20CTL branding. Kept legacy application identifiers needed for upgrades.
+- Protected existing preferences during migration and added retry handling for interrupted imports. Redesigned the update prompt, added release details and required checksum verification before accepting downloads.
+
+### Installation and known limits
+
+- Windows x64 users can choose the setup EXE, portable EXE or MSI. Linux users can choose the Debian package, AppImage or setup archive. Back up profiles and identity data before upgrading. Windows packages are unsigned.
+- Some features require a specific firmware, connection mode or driver. Hardware writes have not been tested on every model. A requested stick depth does not establish the controller’s measured resolution.
+- The X20 Pro preview shows your selected artwork. It cannot read existing LCD pixels. Wireless charging can be interpreted as docking. Match and lobby labels depend on what the game reports.
+- Disconnect logs can miss brief drops. USB events are system-wide clues and cannot prove a specific hardware fault. Some system messages may remain in English.
+- First use of an uncached 3D finish requires internet access or a local pack. The first-use date is an estimate from local records, separate from Workshop membership.
 
 ## [V0.028] - 2026-12-11
 
